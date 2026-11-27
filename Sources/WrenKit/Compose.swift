@@ -395,26 +395,55 @@ public func plainText(fromHTML html: String) -> String {
     return s.trimmingCharacters(in: .whitespacesAndNewlines)
 }
 
-/// The times Mail-style menus offer for snoozing and for sending later.
+/// The times the menus offer, as Wren on the web offers them: for snoozing, and for sending later. Each menu adds
+/// its own "Pick Date & Time…".
 public struct SnoozeTime: Sendable {
     public var title: String
     public var date: Date
 
-    public static func choices(now: Date = .now, calendar: Calendar = .current) -> [SnoozeTime] {
-        func at(_ hour: Int, daysAhead: Int) -> Date {
-            let day = calendar.date(byAdding: .day, value: daysAhead, to: calendar.startOfDay(for: now))!
-            return calendar.date(bySettingHour: hour, minute: 0, second: 0, of: day)!
-        }
+    /// Snoozing: Later Today (three hours on, on the hour; not after 6 PM, nor when that's tomorrow already), Tomorrow
+    /// and This Weekend and Next Week at 8 AM (the coming Saturday and Monday, a week on when it's that day today).
+    public static func snoozeChoices(now: Date = .now, calendar: Calendar = .current) -> [SnoozeTime] {
+        let hour = calendar.component(.hour, from: now)
+        let laterToday = calendar.date(bySettingHour: hour, minute: 0, second: 0, of: now)!.addingTimeInterval(3 * 3600)
         var list: [SnoozeTime] = []
-        let tonight = at(21, daysAhead: 0)
-        if tonight.timeIntervalSince(now) > 30 * 60 { list.append(SnoozeTime(title: "Tonight at \(tonight.formatted(date: .omitted, time: .shortened))", date: tonight)) }
-        let tomorrow = at(8, daysAhead: 1)
-        list.append(SnoozeTime(title: "Tomorrow at \(tomorrow.formatted(date: .omitted, time: .shortened))", date: tomorrow))
-        // The coming Monday morning (a week on, if today is Monday).
-        let weekday = calendar.component(.weekday, from: now)
-        let untilMonday = (9 - weekday) % 7 == 0 ? 7 : (9 - weekday) % 7
-        let monday = at(8, daysAhead: untilMonday)
-        list.append(SnoozeTime(title: "Next Week (\(monday.formatted(.dateTime.weekday(.abbreviated).hour().minute())))", date: monday))
+        if hour < 18, calendar.isDate(laterToday, inSameDayAs: now) {
+            list.append(SnoozeTime(title: "Later Today (\(laterToday.formatted(date: .omitted, time: .shortened)))", date: laterToday))
+        }
+        let tomorrow = at(8, daysAhead: 1, from: now, calendar: calendar)
+        let weekend = at(8, daysAhead: daysUntil(7, from: now, calendar: calendar), from: now, calendar: calendar)
+        let monday = at(8, daysAhead: daysUntil(2, from: now, calendar: calendar), from: now, calendar: calendar)
+        list.append(SnoozeTime(title: "Tomorrow (\(short(tomorrow)))", date: tomorrow))
+        list.append(SnoozeTime(title: "This Weekend (\(short(weekend)))", date: weekend))
+        list.append(SnoozeTime(title: "Next Week (\(short(monday)))", date: monday))
         return list
+    }
+
+    /// Sending later: Tomorrow Morning (8 AM), Tomorrow Afternoon (1 PM) and Monday Morning (the coming Monday at 8 AM,
+    /// a week on when it's Monday today).
+    public static func sendLaterChoices(now: Date = .now, calendar: Calendar = .current) -> [SnoozeTime] {
+        let morning = at(8, daysAhead: 1, from: now, calendar: calendar)
+        let afternoon = at(13, daysAhead: 1, from: now, calendar: calendar)
+        let monday = at(8, daysAhead: daysUntil(2, from: now, calendar: calendar), from: now, calendar: calendar)
+        return [
+            SnoozeTime(title: "Tomorrow Morning (\(short(morning)))", date: morning),
+            SnoozeTime(title: "Tomorrow Afternoon (\(short(afternoon)))", date: afternoon),
+            SnoozeTime(title: "Monday Morning (\(monday.formatted(.dateTime.month(.abbreviated).day().hour().minute())))", date: monday),
+        ]
+    }
+
+    private static func at(_ hour: Int, daysAhead: Int, from now: Date, calendar: Calendar) -> Date {
+        let day = calendar.date(byAdding: .day, value: daysAhead, to: calendar.startOfDay(for: now))!
+        return calendar.date(bySettingHour: hour, minute: 0, second: 0, of: day)!
+    }
+
+    /// Days until the next given weekday (1 is Sunday), a whole week when it's that day today.
+    private static func daysUntil(_ weekday: Int, from now: Date, calendar: Calendar) -> Int {
+        let days = (weekday - calendar.component(.weekday, from: now) + 7) % 7
+        return days == 0 ? 7 : days
+    }
+
+    private static func short(_ date: Date) -> String {
+        date.formatted(.dateTime.weekday(.abbreviated).hour().minute())
     }
 }

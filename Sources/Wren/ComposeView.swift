@@ -146,7 +146,7 @@ struct ComposeView: View {
                 .keyboardShortcut("d", modifiers: [.command, .shift])
                 .disabled(!canSend)
                 Menu {
-                    ForEach(SnoozeTime.choices(), id: \.title) { choice in
+                    ForEach(SnoozeTime.sendLaterChoices(), id: \.title) { choice in
                         Button("Send \(choice.title)") { send(at: choice.date) }
                     }
                     Divider()

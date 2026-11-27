@@ -306,7 +306,7 @@ struct MessageActions: View {
         }
         if store.canSnooze {
             Menu("Snooze") {
-                ForEach(SnoozeTime.choices(), id: \.title) { choice in
+                ForEach(SnoozeTime.snoozeChoices(), id: \.title) { choice in
                     Button(choice.title) { Task { await store.snooze(ids, until: choice.date) } }
                 }
             }

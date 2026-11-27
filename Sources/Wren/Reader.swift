@@ -71,7 +71,7 @@ struct ReaderPane: View {
                 .help(flagged ? "Unflag" : "Flag")
                 .disabled(none)
             Menu {
-                ForEach(SnoozeTime.choices(), id: \.title) { choice in
+                ForEach(SnoozeTime.snoozeChoices(), id: \.title) { choice in
                     Button(choice.title) { act { await $0.snooze($1, until: choice.date) } }
                 }
             } label: {

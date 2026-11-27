@@ -169,13 +169,19 @@ final class WrenKitTests: XCTestCase {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "UTC")!
         let date = { (text: String) in try! Date(text, strategy: .iso8601) }
-        // A Tuesday morning: tonight, tomorrow morning, and next Monday.
-        XCTAssertEqual(SnoozeTime.choices(now: date("2026-10-27T10:00:00Z"), calendar: calendar).map(\.date), [
-            date("2026-10-27T21:00:00Z"), date("2026-10-28T08:00:00Z"), date("2026-11-02T08:00:00Z"),
+        // A Tuesday morning: later today on the hour, tomorrow, Saturday and Monday, as on the web.
+        XCTAssertEqual(SnoozeTime.snoozeChoices(now: date("2026-10-27T10:20:00Z"), calendar: calendar).map(\.date), [
+            date("2026-10-27T13:00:00Z"), date("2026-10-28T08:00:00Z"), date("2026-10-31T08:00:00Z"), date("2026-11-02T08:00:00Z"),
         ])
-        // Late on a Monday: no "tonight", and next week means the Monday after.
-        XCTAssertEqual(SnoozeTime.choices(now: date("2026-11-02T22:00:00Z"), calendar: calendar).map(\.date), [
-            date("2026-11-03T08:00:00Z"), date("2026-11-09T08:00:00Z"),
+        // Monday evening: no "later today", and next week (and Saturday) are the ones coming.
+        XCTAssertEqual(SnoozeTime.snoozeChoices(now: date("2026-11-02T19:00:00Z"), calendar: calendar).map(\.date), [
+            date("2026-11-03T08:00:00Z"), date("2026-11-07T08:00:00Z"), date("2026-11-09T08:00:00Z"),
+        ])
+        // On a Saturday, this weekend is the next one.
+        XCTAssertEqual(SnoozeTime.snoozeChoices(now: date("2026-10-31T07:00:00Z"), calendar: calendar).map(\.date)[2], date("2026-11-07T08:00:00Z"))
+        // Sending later: tomorrow at 8 and 1, and Monday at 8 (a week on, on a Monday).
+        XCTAssertEqual(SnoozeTime.sendLaterChoices(now: date("2026-11-02T09:00:00Z"), calendar: calendar).map(\.date), [
+            date("2026-11-03T08:00:00Z"), date("2026-11-03T13:00:00Z"), date("2026-11-09T08:00:00Z"),
         ])
     }
 
