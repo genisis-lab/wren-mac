@@ -310,6 +310,59 @@ public struct Draft: Codable, Hashable, Sendable, Identifiable {
     }
 }
 
+/// A draft as Wren saved it: its id, and the ids its files and pictures have there.
+public struct SavedDraft: Codable, Hashable, Sendable {
+    public var id: String
+    /// Each file's and picture's id in the saved draft, by the id it had before. Wren gives a draft its own copy of
+    /// a file another message has, such as the draft it replaces, which is deleted with its copies.
+    public var blobIds: [String: String]
+
+    public init(id: String, blobIds: [String: String] = [:]) {
+        self.id = id
+        self.blobIds = blobIds
+    }
+}
+
+extension Draft {
+    /// Carry on from the copy just saved: the next save replaces it, and names its files by the ids they have in it
+    /// (the old ones went with the draft it replaced).
+    public mutating func adopt(_ saved: SavedDraft) {
+        replaces = saved.id
+        func moved(_ file: File) -> File {
+            var file = file
+            file.blobId = saved.blobIds[file.blobId] ?? file.blobId
+            return file
+        }
+        files = files.map(moved)
+        pictures = pictures?.map(moved)
+    }
+
+    /// Which of a saved copy's attachments (`parts`) each of this draft's files and pictures became: pictures by
+    /// Content-ID, files by name and size in order, and any left over by position when they still pair up.
+    func blobIds(savedAs parts: [BodyPart]) -> [String: String] {
+        var left = parts.filter { $0.blobId != nil }
+        var ids: [String: String] = [:]
+        func bare(_ cid: String?) -> String? { cid?.trimmingCharacters(in: CharacterSet(charactersIn: "<>")) }
+        for picture in picturesInText {
+            guard let i = left.firstIndex(where: { bare($0.cid) == bare(picture.cid) }) else { continue }
+            ids[picture.blobId] = left.remove(at: i).blobId
+        }
+        var unmatched: [File] = []
+        for file in files {
+            if let i = left.firstIndex(where: { $0.name == file.name && $0.size == file.size }) {
+                ids[file.blobId] = left.remove(at: i).blobId
+            } else {
+                unmatched.append(file)
+            }
+        }
+        // A name Wren shortened, say.
+        if unmatched.count == left.count {
+            for (file, part) in zip(unmatched, left) { ids[file.blobId] = part.blobId }
+        }
+        return ids
+    }
+}
+
 extension Identity {
     /// The identity a message was sent to, so a reply goes out from the same address; otherwise the first.
     public static func best(for email: Email, among identities: [Identity]) -> Identity? {

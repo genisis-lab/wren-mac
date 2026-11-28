@@ -564,11 +564,13 @@ struct ComposeView: View {
                     return
                 }
                 // Saved first, so a failed send leaves the message in Drafts instead of losing it.
-                let id = try await store.save(outgoing)
-                draft.replaces = id
-                outgoing.replaces = id
+                let copied = try await store.saveCopy(outgoing)
+                outgoing.adopt(copied)
+                draft.adopt(copied)
                 saved = draft
-                try await store.send(outgoing, savedAs: id, at: date, undo: draft)
+                copy.saved = copied
+                copy.latest = draft
+                try await store.send(outgoing, savedAs: copied.id, at: date, undo: draft)
                 done = true
                 dismiss()
             } catch {
@@ -613,11 +615,13 @@ struct ComposeView: View {
         defer { copy.saving = false }
         while !Task.isCancelled && !done && !busy && uploading == 0 && !usesPGP && draft != saved && !Self.isBlank(draft) {
             var snapshot = draft
-            guard let id = try? await store.save(snapshot) else { return }
-            copy.id = id
-            snapshot.replaces = id
+            guard let copied = try? await store.saveCopy(snapshot) else { return }
+            snapshot.adopt(copied)
+            copy.saved = copied
+            copy.latest = snapshot
             saved = snapshot
-            draft.replaces = id
+            // Its files have new ids in the new copy: the old ones went with the copy it replaced.
+            draft.adopt(copied)
             // If the editor changed during this write, immediately save the newer version.
         }
     }
@@ -632,7 +636,9 @@ struct ComposeView: View {
             // A save still under way made a newer copy; this one replaces that.
             while copy.saving { try? await Task.sleep(for: .milliseconds(50)) }
             var d = d
-            if let id = copy.id { d.replaces = id }
+            if let newest = copy.saved { d.adopt(newest) }
+            // That save may have had the last changes already.
+            if d == copy.latest { return }
             do {
                 // With Encrypt on, a draft is kept encrypted for you, never as plain text.
                 guard let toSave = try await store.sealed(d, forSending: false) else { return }
@@ -677,7 +683,10 @@ struct SendCheck {
 /// the window has closed is still seen by the save on closing.
 @MainActor
 final class DraftCopy {
-    var id: String?
+    /// Its id, and the ids it gave the files and pictures.
+    var saved: SavedDraft?
+    /// What it holds, as written (before sealing), with those ids.
+    var latest: Draft?
     var saving = false
     var deletion: Task<Void, Error>?
 }

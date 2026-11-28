@@ -1386,10 +1386,16 @@ final class MailStore {
 
     /// Save into Drafts (replacing the draft it came from) and return the new draft's id.
     func save(_ draft: Draft) async throws -> String {
+        try await saveCopy(draft).id
+    }
+
+    /// Save into Drafts, replacing the draft it came from: the new draft's id, and the ids its files and pictures
+    /// have in it, which the next save must use (`Draft.adopt`).
+    func saveCopy(_ draft: Draft) async throws -> SavedDraft {
         guard let login = login(of: draft), let place = place(of: draft), let identity = identity(for: draft), let drafts = mailbox(role: "drafts", in: place) else { throw NotConnected() }
-        let id = try await login.client.save(draft, from: identity, draftsMailbox: drafts.id)
+        let saved = try await login.client.save(draft, from: identity, draftsMailbox: drafts.id)
         await refresh(login)
-        return id
+        return saved
     }
 
     /// Send a saved draft, at `date` or now. Sent now from a message window (`undo` is the message as written, to
