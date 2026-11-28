@@ -28,10 +28,10 @@ mail apps have to be turned on in Wren (Admin → Settings & policies → Securi
 - Undo Send: a sent message waits a few seconds (Settings → General) so ⌘Z or the Undo bar can stop it.
   Mailbox → Scheduled Messages… shows everything waiting to go out, to stop or change
 - A reminder before sending without a subject, or without an attachment you mention
-- Formatting as you write: bold, italic, underline (⌘B, ⌘I, ⌘U), links (⌘K), bulleted and numbered
-  lists and quotes. It's sent as HTML with a plain-text copy, with pictures inline; replies, forwards
-  and reopened drafts keep the HTML and its pictures. PGP mail is plain text, so with Encrypt or Sign
-  on pictures go as attachments, as on the web
+- Formatting as you write, as on the web: headings, bold, italic, underline (⌘B, ⌘I, ⌘U), strikethrough,
+  links (⌘K), bulleted and numbered lists, quotes, code and Remove Formatting. It's sent as HTML with a
+  plain-text copy, with pictures inline; replies, forwards and reopened drafts keep the HTML and its
+  pictures. PGP mail is plain text, so with Encrypt or Sign on pictures go as attachments, as on the web
 - Calendar invitations show a card with what, when, where and who's asking, and Accept, Maybe and
   Decline (with a comment) send your answer to the organizer
 - Mailing-list mail has an Unsubscribe button: Wren asks the list or writes to it for you, as on the web

@@ -443,7 +443,7 @@ public func plainText(fromHTML html: String) -> String {
     }
     for (pattern, replacement) in [
         ("(?i)<br\\s*/?>", "\n"),
-        ("(?i)</(p|div|tr|li|h[1-6]|blockquote|table)\\s*>", "\n"),
+        ("(?i)</(p|div|tr|li|h[1-6]|blockquote|table|pre)\\s*>", "\n"),
         ("(?i)<li\\b[^>]*>", "• "),
         ("(?s)<[^>]+>", ""),
     ] {

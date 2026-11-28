@@ -2,7 +2,7 @@ import Foundation
 import XCTest
 @testable import WrenKit
 
-/// Writing mail as on the web: pictures in the text (inline parts found by Content-ID).
+/// Writing mail as on the web: pictures in the text (inline parts found by Content-ID), and the formatting.
 final class WritingTests: XCTestCase {
     private let me = Identity(id: "I1", name: "Ada", email: "ada@wren.test")
 
@@ -117,5 +117,9 @@ final class WritingTests: XCTestCase {
         let a = Draft.File.newPictureID()
         XCTAssertNotEqual(a, Draft.File.newPictureID())
         XCTAssertNotNil(a.range(of: "^img-[0-9a-f]{16}@inline$", options: .regularExpression))
+    }
+
+    func testHeadingsCodeAndStrikethroughReadWellAsText() {
+        XCTAssertEqual(plainText(fromHTML: "<h2>Plan</h2><pre>let x = 1\nlet y = 2</pre><div><strike>old</strike> new</div>"), "Plan\nlet x = 1\nlet y = 2\nold new")
     }
 }

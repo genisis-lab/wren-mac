@@ -6,12 +6,15 @@ import WrenKit
 
 /// Which formatting applies where the caret is, for the format bar.
 struct FormatState: Equatable {
+    var heading = false
     var bold = false
     var italic = false
     var underline = false
+    var strikethrough = false
     var bullets = false
     var numbers = false
     var quote = false
+    var code = false
 }
 
 /// The message editor: formatted text in a web view, as in Mail. The page's own scripts are off, so nothing in a
@@ -75,6 +78,8 @@ struct RichEditor: NSViewRepresentable {
         #wren-editor { box-sizing: border-box; min-height: 100%; padding: 8px 16px 24px; outline: none; word-wrap: break-word; }
         blockquote { margin: 0 0 0 4px; padding-left: 12px; border-left: 2px solid -apple-system-separator; color: -apple-system-secondary-label; }
         img { max-width: 100%; height: auto; }
+        h2 { font-size: 1.3em; margin: 0.5em 0 0.3em; }
+        pre { margin: 0.3em 0; white-space: pre-wrap; font: 12px/1.45 ui-monospace, Menlo, monospace; }
         a { color: -apple-system-blue; }
         </style></head><body><div id="wren-editor" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Message" spellcheck="true">\(html)</div></body></html>
         """
@@ -86,14 +91,18 @@ struct RichEditor: NSViewRepresentable {
       const ed = document.getElementById('wren-editor');
       if (!ed) return;
       const send = () => webkit.messageHandlers.html.postMessage(ed.innerHTML);
-      const quoteAround = () => {
-        for (let n = getSelection().anchorNode; n && n !== ed; n = n.parentNode) if (n.nodeName === 'BLOCKQUOTE') return n;
+      // The element around the caret with one of these names, if any.
+      const around = (...names) => {
+        for (let n = getSelection().anchorNode; n && n !== ed; n = n.parentNode) if (names.includes(n.nodeName)) return n;
         return null;
       };
+      const quoteAround = () => around('BLOCKQUOTE');
+      const headings = ['H1', 'H2', 'H3', 'H4', 'H5', 'H6'];
       const on = (c) => { try { return document.queryCommandState(c); } catch { return false; } };
       const report = () => webkit.messageHandlers.state.postMessage({
-        bold: on('bold'), italic: on('italic'), underline: on('underline'),
-        bullets: on('insertUnorderedList'), numbers: on('insertOrderedList'), quote: !!quoteAround(),
+        heading: !!around(...headings), bold: on('bold'), italic: on('italic'), underline: on('underline'),
+        strikethrough: on('strikeThrough'), bullets: on('insertUnorderedList'), numbers: on('insertOrderedList'),
+        quote: !!quoteAround(), code: !!around('PRE'),
       });
       ed.addEventListener('input', send);
       // Files and pictures pasted are the app's to add, as on the web: pictures go in the text (shown from the app,
@@ -119,6 +128,13 @@ struct RichEditor: NSViewRepresentable {
       const esc = (t) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
       window.wrenEditor = {
         run(command) { restore(); document.execCommand(command, false, null); send(); report(); },
+        // Heading and Code make the paragraph an h2 or a pre, as on the web; again makes it a plain one.
+        block(tag) {
+          restore();
+          const off = tag === 'h2' ? around(...headings) : around(tag.toUpperCase());
+          document.execCommand('formatBlock', false, off ? 'div' : tag);
+          send(); report();
+        },
         quote() {
           restore();
           const q = quoteAround();
@@ -196,8 +212,9 @@ struct RichEditor: NSViewRepresentable {
                 parent.onChange(html)
             } else if message.name == "state", let s = message.body as? [String: Bool] {
                 let state = FormatState(
-                    bold: s["bold"] ?? false, italic: s["italic"] ?? false, underline: s["underline"] ?? false,
-                    bullets: s["bullets"] ?? false, numbers: s["numbers"] ?? false, quote: s["quote"] ?? false
+                    heading: s["heading"] ?? false, bold: s["bold"] ?? false, italic: s["italic"] ?? false,
+                    underline: s["underline"] ?? false, strikethrough: s["strikethrough"] ?? false,
+                    bullets: s["bullets"] ?? false, numbers: s["numbers"] ?? false, quote: s["quote"] ?? false, code: s["code"] ?? false
                 )
                 if state != parent.state { parent.state = state }
             } else if message.name == "paste" {
@@ -292,6 +309,8 @@ final class EditorController {
     }
 
     func run(_ command: String) { if isTyping { call("wrenEditor.run(command)", ["command": command]) } }
+    /// Heading (h2) or Code (pre) for the paragraph, or back to a plain one.
+    func block(_ tag: String) { if isTyping { call("wrenEditor.block(tag)", ["tag": tag]) } }
     func toggleQuote() { if isTyping { call("wrenEditor.quote()") } }
     /// Swap the signature (HTML from `Draft.signatureInner`; empty takes it away).
     func setSignature(_ html: String) { call("wrenEditor.signature(html)", ["html": html]) }
@@ -362,7 +381,8 @@ final class EditorWebView: WKWebView {
     }
 }
 
-/// Bold, italic, underline, links, lists and quotes for the editor, with the usual keyboard shortcuts.
+/// The web app's formatting for the editor: headings, bold, italic, underline, strikethrough, links, lists, quotes and
+/// code, and Remove Formatting, with the usual keyboard shortcuts.
 struct FormatBar: View {
     let state: FormatState
     let editor: EditorController
@@ -371,18 +391,11 @@ struct FormatBar: View {
 
     var body: some View {
         HStack(spacing: 2) {
-            button("Bold", "bold", on: state.bold, key: "b") { editor.run("bold") }
-            button("Italic", "italic", on: state.italic, key: "i") { editor.run("italic") }
-            button("Underline", "underline", on: state.underline, key: "u") { editor.run("underline") }
+            styles
             Divider().frame(height: 16).padding(.horizontal, 4)
-            button("Add Link", "link", on: false, key: "k") {
-                editor.saveSelection()
-                link = ""
-                linking = true
-            }
-            button("Bulleted List", "list.bullet", on: state.bullets, key: "7", shift: true) { editor.run("insertUnorderedList") }
-            button("Numbered List", "list.number", on: state.numbers, key: "8", shift: true) { editor.run("insertOrderedList") }
-            button("Quote", "text.quote", on: state.quote, key: "'") { editor.toggleQuote() }
+            blocks
+            Divider().frame(height: 16).padding(.horizontal, 4)
+            button("Remove Formatting", "eraser", on: false) { editor.run("removeFormat") }
             Spacer()
         }
         .padding(.horizontal, 10)
@@ -396,15 +409,38 @@ struct FormatBar: View {
         }
     }
 
-    private func button(_ title: String, _ symbol: String, on: Bool, key: Character, shift: Bool = false, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+    /// How the words look.
+    @ViewBuilder private var styles: some View {
+        button("Heading", "textformat.size", on: state.heading) { editor.block("h2") }
+        button("Bold", "bold", on: state.bold, key: "b") { editor.run("bold") }
+        button("Italic", "italic", on: state.italic, key: "i") { editor.run("italic") }
+        button("Underline", "underline", on: state.underline, key: "u") { editor.run("underline") }
+        button("Strikethrough", "strikethrough", on: state.strikethrough) { editor.run("strikeThrough") }
+    }
+
+    /// Links, lists, quotes and code.
+    @ViewBuilder private var blocks: some View {
+        button("Add Link", "link", on: false, key: "k") {
+            editor.saveSelection()
+            link = ""
+            linking = true
+        }
+        button("Bulleted List", "list.bullet", on: state.bullets, key: "7", shift: true) { editor.run("insertUnorderedList") }
+        button("Numbered List", "list.number", on: state.numbers, key: "8", shift: true) { editor.run("insertOrderedList") }
+        button("Quote", "text.quote", on: state.quote, key: "'") { editor.toggleQuote() }
+        button("Code", "chevron.left.forwardslash.chevron.right", on: state.code) { editor.block("pre") }
+    }
+
+    private func button(_ title: String, _ symbol: String, on: Bool, key: Character? = nil, shift: Bool = false, action: @escaping () -> Void) -> some View {
+        let shortcut: KeyboardShortcut? = key.map { KeyboardShortcut(KeyEquivalent($0), modifiers: shift ? [.command, .shift] : .command) }
+        return Button(action: action) {
             Image(systemName: symbol)
                 .frame(width: 24, height: 20)
                 .foregroundStyle(on ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
                 .background(on ? AnyShapeStyle(.tint.opacity(0.15)) : AnyShapeStyle(.clear), in: RoundedRectangle(cornerRadius: 4))
         }
         .buttonStyle(.borderless)
-        .keyboardShortcut(KeyEquivalent(key), modifiers: shift ? [.command, .shift] : .command)
+        .keyboardShortcut(shortcut)
         .help(title)
         .accessibilityLabel(title)
         .accessibilityAddTraits(on ? .isSelected : [])
