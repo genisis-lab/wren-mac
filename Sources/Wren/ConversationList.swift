@@ -80,7 +80,7 @@ struct ConversationList: View {
 
     private var subtitle: String {
         if !store.search.isEmpty { return store.total == 1 ? "1 result" : "\(store.total.formatted()) results" }
-        let unread = store.mailbox(store.selectedMailbox)?.unreadEmails ?? 0
+        let unread = store.mailbox(store.selectedMailbox)?.unreadThreads ?? 0
         if store.unreadOnly { return store.total == 1 ? "1 unread conversation" : "\(store.total.formatted()) unread conversations" }
         let all = store.total == 1 ? "1 conversation" : "\(store.total.formatted()) conversations"
         return unread > 0 && store.currentRole != "drafts" ? "\(all), \(unread.formatted()) unread" : all

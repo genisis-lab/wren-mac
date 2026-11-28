@@ -49,7 +49,7 @@ struct SendEmailIntent: AppIntent {
 
 struct UnreadCountIntent: AppIntent {
     static let title: LocalizedStringResource = "Get Unread Count"
-    static let description = IntentDescription("How many unread messages are in your Inboxes.")
+    static let description = IntentDescription("How many conversations with unread mail are in your Inboxes.")
 
     @MainActor
     func perform() async throws -> some IntentResult & ReturnsValue<Int> & ProvidesDialog {

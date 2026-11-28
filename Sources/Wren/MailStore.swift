@@ -220,7 +220,11 @@ final class MailStore {
         guard let ref else { return nil }
         if ref == .allInboxes {
             let all = inboxes.compactMap { mailbox($0) }
-            return Mailbox(id: ref.mailbox, name: "All Inboxes", role: "inbox", sortOrder: 0, totalEmails: all.map(\.totalEmails).reduce(0, +), unreadEmails: all.map(\.unreadEmails).reduce(0, +))
+            return Mailbox(
+                id: ref.mailbox, name: "All Inboxes", role: "inbox", sortOrder: 0,
+                totalEmails: all.map(\.totalEmails).reduce(0, +), unreadEmails: all.map(\.unreadEmails).reduce(0, +),
+                totalThreads: all.map(\.totalThreads).reduce(0, +), unreadThreads: all.map(\.unreadThreads).reduce(0, +)
+            )
         }
         return login(ref.login)?.mailboxes[ref.account]?.first { $0.id == ref.mailbox }
     }
@@ -1633,15 +1637,15 @@ final class MailStore {
 
     // MARK: Dock and notifications
 
-    var unreadInInboxes: Int { inboxes.compactMap { mailbox($0) }.map(\.unreadEmails).reduce(0, +) }
+    /// Conversations with unread mail in every sign-in's Inbox, counted as the sidebar counts them.
+    var unreadInInboxes: Int { inboxes.compactMap { mailbox($0) }.map(\.unreadThreads).reduce(0, +) }
 
-    /// Unread mail in every sign-in's Inbox: on the Dock icon, and in the widget when there's an App Group for it.
+    /// Unread conversations in every sign-in's Inbox: on the Dock icon, and in the widget when there's an App Group for it.
     private func updateDockBadge() {
-        let unread = unreadInInboxes
-        NSApp.dockTile.badgeLabel = unread > 0 ? String(unread) : nil
+        NSApp.dockTile.badgeLabel = Mailbox.countText(unreadInInboxes)
         let mail = UnreadMail(inboxes: inboxes.compactMap { ref in
             guard let login = login(ref.login), let account = login.accounts.first(where: { $0.id == ref.account }) else { return nil }
-            return .init(name: account.isPersonal ? login.username : account.name, unread: mailbox(ref)?.unreadEmails ?? 0)
+            return .init(name: account.isPersonal ? login.username : account.name, unread: mailbox(ref)?.unreadThreads ?? 0)
         })
         guard mail != widgetMail, UnreadMail.defaults != nil else { return }
         widgetMail = mail

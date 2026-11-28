@@ -311,17 +311,9 @@ struct MailboxRow: View {
     let mailbox: Mailbox
 
     var body: some View {
+        // The web's counts: unread conversations, all of them in Snoozed, the messages in Drafts (see sidebarCount).
         Label(mailbox.name, systemImage: icon)
-            .badge(count)
-    }
-
-    /// Unread counts where they help; Drafts shows how many there are, as Mail does.
-    private var count: Int {
-        switch mailbox.role {
-        case "drafts": mailbox.totalEmails
-        case "sent", "archive", "trash": 0
-        default: mailbox.unreadEmails
-        }
+            .badge(Mailbox.countText(mailbox.sidebarCount).map { Text($0) })
     }
 
     private var icon: String {

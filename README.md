@@ -6,7 +6,8 @@ It signs in with an app password and talks to your Wren server over JMAP
 mail apps have to be turned on in Wren (Admin → Settings & policies → Security).
 
 - Several Wren accounts (Settings → Accounts), with All Inboxes at the top of the sidebar
-- Mailboxes, labels and shared mailboxes in the sidebar, with unread counts and a Dock badge
+- Mailboxes, labels and shared mailboxes in the sidebar, counted as on the web (conversations with unread
+  mail; every conversation in Snoozed, every message in Drafts), with a Dock badge of unread conversations
 - Opens with your mail showing, and shows what you've looked at when you're offline: the last list
   of each mailbox and the 150 conversations you opened most recently are kept on your Mac. What you
   move, read, flag, label or snooze offline is sent when Wren can be reached again (even after quitting)
