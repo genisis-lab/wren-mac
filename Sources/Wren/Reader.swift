@@ -281,47 +281,96 @@ struct MessageBody: View {
     /// The HTML to show, trackers taken out (nil for a plain-text message).
     let html: String?
     let allowRemote: Bool
+
+    var body: some View {
+        if let html {
+            // Worked out here, once for the message, rather than each time its page reports a new height.
+            let marked = Quotes.mark(html)
+            HTMLMessageBody(email: email, html: marked.html, folds: marked.folds, designed: DarkMail.looksDesigned(html), allowRemote: allowRemote)
+        } else {
+            PlainMessageBody(email: email)
+        }
+    }
+}
+
+extension MailStore {
+    /// Opens a link from a message: in the browser without its tracking, or for an email address, a new message here.
+    func openMessageLink(_ url: URL) {
+        if url.scheme?.lowercased() == "mailto" {
+            openMailto(url)
+        } else {
+            NSWorkspace.shared.open(Trackers.clean(url))
+        }
+    }
+}
+
+/// A link whose text names another site: that site, and where the link really goes.
+private struct SuspectLink {
+    let shows: String
+    let url: URL
+}
+
+/// An HTML message in its locked-down page, with "•••" for its trimmed quotes and, in dark mode, a switch for its
+/// colours, as on the web.
+private struct HTMLMessageBody: View {
+    let email: Email
+    let html: String
+    let folds: Bool
+    let designed: Bool
+    let allowRemote: Bool
     @Environment(MailStore.self) private var store
     @Environment(\.conversationPlace) private var windowPlace
     @Environment(\.find) private var find
+    @Environment(\.colorScheme) private var colorScheme
     @AppStorage(ReaderTextSize.key) private var textSize = 1.0
     @State private var height: CGFloat = 80
     /// Where Find's current match is, from the top of the message.
     @State private var matchY: CGFloat = 0
+    @State private var showQuotes = false
+    /// In dark mode, how you switched the message: to its white paper (true) or dark (false).
+    @State private var paperChoice: Bool?
+    @State private var suspect: SuspectLink?
+
+    private var dark: Bool { colorScheme == .dark }
+    /// Designed mail keeps its white paper; in dark mode other mail goes dark, unless switched.
+    private var paper: Bool { dark ? paperChoice ?? designed : designed }
+    private var look: MessageWebView.Look { paper ? .paper : dark ? .dark : .light }
 
     var body: some View {
-        Group {
-            if let html {
-                MessageWebView(
-                    html: html, allowRemote: allowRemote, inline: email.attachments ?? [],
-                    download: { [store, windowPlace] in try await store.download($0, in: windowPlace) }, openLink: open, height: $height,
-                    zoom: textSize, find: find?.query ?? "", findCurrent: find?.current,
-                    onFound: { [find] count, y in
-                        if let y { matchY = y }
-                        find?.report(count, y != nil)
-                    }
-                )
-                .frame(height: height)
-                // Mail with colors of its own sits on its own page.
-                .clipShape(RoundedRectangle(cornerRadius: MessageWebView.followsAppearance(html) ? 0 : 8))
-                .accessibilityLabel("Message")
-            } else {
-                Text(linked(email.text, marking: find))
-                    .font(.system(size: NSFont.systemFontSize * textSize))
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .environment(\.openURL, OpenURLAction { url in
-                        open(url)
-                        return .handled
-                    })
-                    .task(id: "\(find?.query ?? "") \(find?.current ?? -1)") {
-                        guard let find else { return }
-                        matchY = 0
-                        find.report(FindRequest.ranges(of: find.query, in: email.text).count, find.current != nil)
-                    }
+        VStack(alignment: .leading, spacing: 8) {
+            page
+            if folds || dark {
+                HStack(spacing: 10) {
+                    if folds { TrimmedToggle(shown: $showQuotes) }
+                    if dark { ColoursToggle(paper: paper) { paperChoice = !paper } }
+                }
             }
         }
-        // Find scrolls here: the current match (or, in plain text, the top of the message holding it).
+        .alert("Check this link", isPresented: Binding(get: { suspect != nil }, set: { if !$0 { suspect = nil } }), presenting: suspect) { link in
+            Button("Cancel", role: .cancel) {}
+            Button("Open Link") { open(link.url) }
+        } message: { link in
+            Text("This link says \(Text(verbatim: link.shows).bold()), but it goes somewhere else:\n\n\(Text(verbatim: link.url.absoluteString))")
+        }
+    }
+
+    private var page: some View {
+        MessageWebView(
+            html: html, allowRemote: allowRemote, inline: email.attachments ?? [],
+            download: { [store, windowPlace] in try await store.download($0, in: windowPlace) }, openLink: open, height: $height,
+            zoom: textSize, find: find?.query ?? "", findCurrent: find?.current,
+            onFound: { [find] count, y in
+                if let y { matchY = y }
+                find?.report(count, y != nil)
+            },
+            look: look, showQuotes: showQuotes,
+            checkLink: { shows, url in suspect = SuspectLink(shows: shows, url: url) }
+        )
+        .frame(height: height)
+        // Mail on its own white paper has rounded corners.
+        .clipShape(RoundedRectangle(cornerRadius: paper ? 8 : 0))
+        .accessibilityLabel("Message")
+        // Find scrolls here: the current match.
         .overlay(alignment: .topLeading) {
             if find?.current != nil {
                 Color.clear.frame(width: 1, height: 1).padding(.top, matchY).id(FindRequest.marker)
@@ -329,13 +378,48 @@ struct MessageBody: View {
         }
     }
 
-    /// Links open in the browser without their tracking; email addresses start a message here.
     private func open(_ url: URL) {
-        if url.scheme?.lowercased() == "mailto" {
-            store.openMailto(url)
-        } else {
-            NSWorkspace.shared.open(Trackers.clean(url))
+        store.openMessageLink(url)
+    }
+}
+
+/// A plain-text message, its quoted history folded behind "•••".
+private struct PlainMessageBody: View {
+    let email: Email
+    @Environment(MailStore.self) private var store
+    @Environment(\.find) private var find
+    @AppStorage(ReaderTextSize.key) private var textSize = 1.0
+    @State private var showQuotes = false
+
+    var body: some View {
+        let trimmed = Quotes.trimmed(email.text)
+        // Find looks through all of it, so the quotes show while it does.
+        let text = (showQuotes || find != nil) ? email.text : (trimmed ?? email.text)
+        VStack(alignment: .leading, spacing: 8) {
+            Text(linked(text, marking: find))
+                .font(.system(size: NSFont.systemFontSize * textSize))
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .environment(\.openURL, OpenURLAction { url in
+                    open(url)
+                    return .handled
+                })
+                .task(id: "\(find?.query ?? "") \(find?.current ?? -1)") {
+                    guard let find else { return }
+                    find.report(FindRequest.ranges(of: find.query, in: email.text).count, find.current != nil)
+                }
+            if trimmed != nil { TrimmedToggle(shown: $showQuotes) }
         }
+        // Find scrolls here: the top of the message holding the current match.
+        .overlay(alignment: .topLeading) {
+            if find?.current != nil {
+                Color.clear.frame(width: 1, height: 1).id(FindRequest.marker)
+            }
+        }
+    }
+
+    private func open(_ url: URL) {
+        store.openMessageLink(url)
     }
 
     private func linked(_ text: String, marking find: FindRequest?) -> AttributedString {
@@ -354,6 +438,44 @@ struct MessageBody: View {
             }
         }
         return s
+    }
+}
+
+/// "•••": shows or hides a message's trimmed content (its quoted history), as on the web.
+private struct TrimmedToggle: View {
+    @Binding var shown: Bool
+
+    var body: some View {
+        let words = shown ? "Hide trimmed content" : "Show trimmed content"
+        Button {
+            shown.toggle()
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 11, weight: .bold))
+                .frame(width: 28, height: 14)
+                .background(.quaternary, in: Capsule())
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.secondary)
+        .help(words)
+        .accessibilityLabel(words)
+    }
+}
+
+/// In dark mode: an HTML message shown dark, or with its original colours on white paper, as on the web.
+private struct ColoursToggle: View {
+    let paper: Bool
+    let flip: () -> Void
+
+    var body: some View {
+        Button(action: flip) {
+            Label(paper ? "Dark Background" : "Original Colours", systemImage: paper ? "moon" : "sun.max")
+                .font(.caption)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.secondary)
+        .help(paper ? "Show this message with a dark background" : "Show this message’s original colours")
     }
 }
 

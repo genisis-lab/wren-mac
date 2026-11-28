@@ -21,6 +21,9 @@ mail apps have to be turned on in Wren (Admin → Settings & policies → Securi
   conversation (⌘F, then ⌘G); Raw Source (⌥⌘U) shows a message exactly as it arrived; View → Bigger
   and Smaller (⌘+, ⌘-) change the size of message text
 - Show only unread mail (⌘L, or the filter button above the list)
+- Messages read as on the web: quoted history folds behind "•••" (it shows while you Find); in dark mode
+  ordinary mail goes dark while designed mail (newsletters, receipts) keeps its white page, and Dark
+  Background or Original Colours switches a message; wide newsletters shrink to fit, or scroll sideways
 - Archive, Trash, Junk, Move to Inbox (and Move to), stars (⇧⌘L), Important, read/unread, labels and
   snooze, from the toolbar, the Message menu, swipes, right-click and VoiceOver's actions; moves can be
   undone with ⌘Z. Drag conversations onto a mailbox or label in the sidebar
@@ -95,7 +98,8 @@ mail apps have to be turned on in Wren (Admin → Settings & policies → Securi
   account, and is deleted when you remove the account.
 - HTML mail is shown with JavaScript off, no cookies or storage, and a Content-Security-Policy
   that blocks everything from the web until you click **Load Remote Content** (or turn it on
-  in Settings → Viewing). Links open in your browser.
+  in Settings → Viewing). Links open in your browser; hovering one shows where it really goes, and one
+  whose text names another site (the classic phishing trick) asks before it opens.
 - Tracking pictures (tiny or hidden images, and known open trackers) are taken out of every
   message, even with remote content on, and the reader says how many. Links lose their tracking
   parameters (`utm_*`, `fbclid` and the like) and known redirect wrappers before they open. These
