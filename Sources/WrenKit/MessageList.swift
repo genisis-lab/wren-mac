@@ -7,12 +7,13 @@ import Foundation
 
 extension Mailbox {
     /// The number by a mailbox in the sidebar, as on the web: conversations with unread mail in the Inbox, Spam and
-    /// labels; every conversation in Snoozed and Scheduled; every message in Drafts; nothing in Sent, Archive and Trash.
+    /// labels; every conversation in Snoozed and Scheduled; every message in Drafts; nothing in Sent, Archive, Trash,
+    /// Starred, Important and All Mail.
     public var sidebarCount: Int {
         switch role {
         case "drafts": totalEmails
         case "snoozed", "scheduled": totalThreads
-        case "sent", "archive", "trash": 0
+        case "sent", "archive", "trash", "flagged", "important", "all": 0
         default: unreadThreads
         }
     }
@@ -45,17 +46,21 @@ public struct Participant: Hashable, Sendable {
 
 /// Where a row is shown: the mailbox, and the account around it.
 public struct RowContext: Sendable {
-    /// The mailbox shown (the row's own folder when searching all mail).
+    /// The mailbox shown (the row's own folder when searching all mail or in a view).
     public var mailbox: String
     /// The account's folders by id, with their roles (inbox, archive, drafts, sent, junk, trash, snoozed); labels aren't in it.
     public var roles: [String: String]
     /// Your addresses, in lower case.
     public var me: Set<String>
+    /// The view shown, when it's one (Starred, Important, All Mail, Scheduled): it says who the row names and whether
+    /// it has an Inbox chip, as the web's views do, whatever folder the row's own message is in.
+    public var view: MailView?
 
-    public init(mailbox: String, roles: [String: String], me: Set<String>) {
+    public init(mailbox: String, roles: [String: String], me: Set<String>, view: MailView? = nil) {
         self.mailbox = mailbox
         self.roles = roles
         self.me = me
+        self.view = view
     }
 }
 
@@ -115,7 +120,8 @@ extension Conversation {
         let visible = thread.filter { role == "drafts" || !isIn($0, drafts) }
         let shown = messages(in: box)
 
-        let toRecipients = role == "sent" || role == "drafts"
+        // The web names recipients in Sent, Drafts and Scheduled.
+        let toRecipients = context.view.map { $0 == .scheduled } ?? (role == "sent" || role == "drafts")
         var people: [Participant] = []
         if toRecipients {
             people = (email.to ?? []).map { Participant(name: $0.displayName, email: $0.email, isMe: context.me.contains($0.email.lowercased())) }
@@ -142,7 +148,7 @@ extension Conversation {
             starred: shown.contains(where: \.isFlagged),
             important: shown.contains(where: \.isImportant),
             hasDraft: thread.contains { isIn($0, drafts) },
-            inboxChip: thread.contains { isIn($0, inbox) } && !["inbox", "sent", "drafts", "junk", "trash"].contains(role ?? ""),
+            inboxChip: thread.contains { isIn($0, inbox) } && (context.view.map { $0 != .scheduled } ?? !["inbox", "sent", "drafts", "junk", "trash"].contains(role ?? "")),
             labels: labels
         )
     }
