@@ -181,6 +181,11 @@ struct MailCommands: Commands {
             }
         }
         CommandGroup(replacing: .printItem) { PrintCommand(store: store) }
+        // There's no Format menu, so Insert Picture… goes under Edit.
+        CommandGroup(after: .pasteboard) {
+            Divider()
+            InsertPictureCommand()
+        }
         CommandGroup(after: .toolbar) { ReaderTextSize() }
         CommandMenu("Mailbox") {
             Button("Get New Mail") { Task { await store.refresh() } }

@@ -1,19 +1,25 @@
 import AppKit
 import SwiftUI
+import UniformTypeIdentifiers
 import WebKit
+import WrenKit
 
 /// Which formatting applies where the caret is, for the format bar.
 struct FormatState: Equatable {
+    var heading = false
     var bold = false
     var italic = false
     var underline = false
+    var strikethrough = false
     var bullets = false
     var numbers = false
     var quote = false
+    var code = false
 }
 
 /// The message editor: formatted text in a web view, as in Mail. The page's own scripts are off, so nothing in a
-/// quoted message runs; the editor's script runs in the app's own script world. Nothing loads from the web.
+/// quoted message runs; the editor's script runs in the app's own script world. Nothing loads from the web: pictures
+/// in the text (cid:) come from the app.
 struct RichEditor: NSViewRepresentable {
     /// What to start with (read once; give the view a new id to start over).
     let html: String
@@ -21,8 +27,13 @@ struct RichEditor: NSViewRepresentable {
     let controller: EditorController
     @Binding var state: FormatState
     let onChange: (String) -> Void
-    /// Files dropped on the editor, to attach (not to put in the text).
+    /// Files dropped or pasted on the editor: pictures to put in the text, other files to attach.
     let onFiles: ([URL]) -> Void
+    /// A picture pasted from another app (a screenshot, say), with its MIME type.
+    var onPicture: (Data, String) -> Void = { _, _ in }
+    /// The draft's pictures (cid: in the text), and how to get one that wasn't put in here (a forward's, a saved draft's).
+    var pictures: [Draft.File] = []
+    var picture: @MainActor (Draft.File) async throws -> Data = { _ in throw URLError(.fileDoesNotExist) }
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -30,13 +41,16 @@ struct RichEditor: NSViewRepresentable {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
         config.defaultWebpagePreferences.allowsContentJavaScript = false
+        config.setURLSchemeHandler(context.coordinator, forURLScheme: "cid")
         let scripts = config.userContentController
         scripts.addUserScript(WKUserScript(source: Self.script, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: controller.world))
         scripts.add(context.coordinator, contentWorld: controller.world, name: "html")
         scripts.add(context.coordinator, contentWorld: controller.world, name: "state")
+        scripts.add(context.coordinator, contentWorld: controller.world, name: "paste")
         let view = EditorWebView(frame: .zero, configuration: config)
         view.navigationDelegate = context.coordinator
         view.onFiles = onFiles
+        view.controller = controller
         view.setAccessibilityLabel("Message")
         controller.view = view
         view.loadHTMLString(Self.document(html), baseURL: nil)
@@ -48,10 +62,15 @@ struct RichEditor: NSViewRepresentable {
         view.onFiles = onFiles
     }
 
+    /// Whether a file is a picture, to go in the text rather than be attached.
+    nonisolated static func isPicture(_ url: URL) -> Bool {
+        UTType(filenameExtension: url.pathExtension)?.conforms(to: .image) == true
+    }
+
     static func document(_ html: String) -> String {
         """
         <!doctype html><html><head><meta charset="utf-8">
-        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; form-action 'none'">
+        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src cid: data:; style-src 'unsafe-inline'; font-src data:; form-action 'none'">
         <style>
         :root { color-scheme: light dark; }
         html, body { margin: 0; padding: 0; height: 100%; background: -apple-system-text-background; }
@@ -59,6 +78,8 @@ struct RichEditor: NSViewRepresentable {
         #wren-editor { box-sizing: border-box; min-height: 100%; padding: 8px 16px 24px; outline: none; word-wrap: break-word; }
         blockquote { margin: 0 0 0 4px; padding-left: 12px; border-left: 2px solid -apple-system-separator; color: -apple-system-secondary-label; }
         img { max-width: 100%; height: auto; }
+        h2 { font-size: 1.3em; margin: 0.5em 0 0.3em; }
+        pre { margin: 0.3em 0; white-space: pre-wrap; font: 12px/1.45 ui-monospace, Menlo, monospace; }
         a { color: -apple-system-blue; }
         </style></head><body><div id="wren-editor" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Message" spellcheck="true">\(html)</div></body></html>
         """
@@ -70,23 +91,32 @@ struct RichEditor: NSViewRepresentable {
       const ed = document.getElementById('wren-editor');
       if (!ed) return;
       const send = () => webkit.messageHandlers.html.postMessage(ed.innerHTML);
-      const quoteAround = () => {
-        for (let n = getSelection().anchorNode; n && n !== ed; n = n.parentNode) if (n.nodeName === 'BLOCKQUOTE') return n;
+      // The element around the caret with one of these names, if any.
+      const around = (...names) => {
+        for (let n = getSelection().anchorNode; n && n !== ed; n = n.parentNode) if (names.includes(n.nodeName)) return n;
         return null;
       };
+      const quoteAround = () => around('BLOCKQUOTE');
+      const headings = ['H1', 'H2', 'H3', 'H4', 'H5', 'H6'];
       const on = (c) => { try { return document.queryCommandState(c); } catch { return false; } };
       const report = () => webkit.messageHandlers.state.postMessage({
-        bold: on('bold'), italic: on('italic'), underline: on('underline'),
-        bullets: on('insertUnorderedList'), numbers: on('insertOrderedList'), quote: !!quoteAround(),
+        heading: !!around(...headings), bold: on('bold'), italic: on('italic'), underline: on('underline'),
+        strikethrough: on('strikeThrough'), bullets: on('insertUnorderedList'), numbers: on('insertOrderedList'),
+        quote: !!quoteAround(), code: !!around('PRE'),
       });
       ed.addEventListener('input', send);
-      // A picture alone on the clipboard would be a broken image in the sent message; attach it instead.
+      // Files and pictures pasted are the app's to add, as on the web: pictures go in the text (shown from the app,
+      // as they're sent), other files are attached.
       ed.addEventListener('paste', (e) => {
-        const types = [...(e.clipboardData?.types ?? [])];
-        if (types.includes('Files') && !types.includes('text/html') && !types.includes('text/plain')) e.preventDefault();
+        const data = e.clipboardData;
+        if (!data || !(data.files.length || [...data.types].includes('Files'))) return;
+        e.preventDefault();
+        webkit.messageHandlers.paste.postMessage(null);
       });
       document.addEventListener('selectionchange', report);
       let saved = null;
+      // A selection kept while a dialog is up is stale once you type or click in the text again.
+      for (const type of ['keydown', 'mousedown', 'input']) ed.addEventListener(type, () => { saved = null; });
       const restore = () => {
         ed.focus();
         if (!saved) return;
@@ -98,6 +128,13 @@ struct RichEditor: NSViewRepresentable {
       const esc = (t) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
       window.wrenEditor = {
         run(command) { restore(); document.execCommand(command, false, null); send(); report(); },
+        // Heading and Code make the paragraph an h2 or a pre, as on the web; again makes it a plain one.
+        block(tag) {
+          restore();
+          const off = tag === 'h2' ? around(...headings) : around(tag.toUpperCase());
+          document.execCommand('formatBlock', false, off ? 'div' : tag);
+          send(); report();
+        },
         quote() {
           restore();
           const q = quoteAround();
@@ -115,6 +152,25 @@ struct RichEditor: NSViewRepresentable {
           if (getSelection().isCollapsed) document.execCommand('insertHTML', false, '<a href="' + esc(url) + '">' + esc(url) + '</a>');
           else document.execCommand('createLink', false, url);
           send();
+        },
+        // A picture where you were typing, shown by its Content-ID (the app has it), as it's sent.
+        picture(cid, name) {
+          restore();
+          document.execCommand('insertHTML', false, '<img src="cid:' + esc(cid) + '" alt="' + esc(name) + '" style="max-width:100%">');
+          send();
+        },
+        unpicture(cid) {
+          for (const img of ed.querySelectorAll('img')) if (img.getAttribute('src') === 'cid:' + cid) img.remove();
+          send();
+        },
+        // Where pictures are dropped, for them to go in there.
+        caretAt(x, y) {
+          const r = document.caretRangeFromPoint(x, y);
+          if (!r || !ed.contains(r.startContainer)) return;
+          ed.focus();
+          const s = getSelection();
+          s.removeAllRanges();
+          s.addRange(r);
         },
         // Another From address: its signature in place of the last one (or added above the quote, if there was none).
         signature(html) {
@@ -143,8 +199,9 @@ struct RichEditor: NSViewRepresentable {
     """
 
     @MainActor
-    final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
+    final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler, WKURLSchemeHandler {
         var parent: RichEditor
+        private var stopped = Set<ObjectIdentifier>()
 
         init(_ parent: RichEditor) {
             self.parent = parent
@@ -155,11 +212,71 @@ struct RichEditor: NSViewRepresentable {
                 parent.onChange(html)
             } else if message.name == "state", let s = message.body as? [String: Bool] {
                 let state = FormatState(
-                    bold: s["bold"] ?? false, italic: s["italic"] ?? false, underline: s["underline"] ?? false,
-                    bullets: s["bullets"] ?? false, numbers: s["numbers"] ?? false, quote: s["quote"] ?? false
+                    heading: s["heading"] ?? false, bold: s["bold"] ?? false, italic: s["italic"] ?? false,
+                    underline: s["underline"] ?? false, strikethrough: s["strikethrough"] ?? false,
+                    bullets: s["bullets"] ?? false, numbers: s["numbers"] ?? false, quote: s["quote"] ?? false, code: s["code"] ?? false
                 )
                 if state != parent.state { parent.state = state }
+            } else if message.name == "paste" {
+                paste(NSPasteboard.general)
             }
+        }
+
+        /// A paste with files in it: the files, or else a picture copied from another app (a screenshot, say).
+        private func paste(_ board: NSPasteboard) {
+            let urls = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+            if !urls.isEmpty {
+                parent.onFiles(urls)
+            } else if let png = board.data(forType: .png) {
+                parent.onPicture(png, "image/png")
+            } else if let jpeg = board.data(forType: NSPasteboard.PasteboardType(UTType.jpeg.identifier)) {
+                parent.onPicture(jpeg, "image/jpeg")
+            } else if let image = NSImage(pasteboard: board), let tiff = image.tiffRepresentation,
+                      let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) {
+                // TIFF, PDF and the like go as PNG, which every mail app shows.
+                parent.onPicture(png, "image/png")
+            }
+        }
+
+        /// The text's pictures (cid:): ones put in here come from this Mac, the rest (a forward's, a saved draft's) from
+        /// the draft's account, as the reader gets them. Nothing else loads.
+        func webView(_ webView: WKWebView, start task: any WKURLSchemeTask) {
+            let id = ObjectIdentifier(task)
+            let cid = task.request.url.map { String($0.absoluteString.dropFirst("cid:".count)) }.map { $0.removingPercentEncoding ?? $0 }
+            let controller = parent.controller
+            guard let url = task.request.url, let cid else {
+                task.didFailWithError(URLError(.fileDoesNotExist))
+                return
+            }
+            if let kept = controller.pictures[cid] {
+                Self.respond(task, url: url, data: kept.data, type: kept.type)
+                return
+            }
+            guard let file = parent.pictures.first(where: { $0.cid == cid }) else {
+                task.didFailWithError(URLError(.fileDoesNotExist))
+                return
+            }
+            let load = parent.picture
+            Task {
+                do {
+                    let data = try await load(file)
+                    controller.pictures[cid] = (data, file.type)
+                    guard !stopped.contains(id) else { return }
+                    Self.respond(task, url: url, data: data, type: file.type)
+                } catch {
+                    if !stopped.contains(id) { task.didFailWithError(error) }
+                }
+            }
+        }
+
+        func webView(_ webView: WKWebView, stop task: any WKURLSchemeTask) {
+            stopped.insert(ObjectIdentifier(task))
+        }
+
+        private static func respond(_ task: any WKURLSchemeTask, url: URL, data: Data, type: String) {
+            task.didReceive(URLResponse(url: url, mimeType: type, expectedContentLength: data.count, textEncodingName: nil))
+            task.didReceive(data)
+            task.didFinish()
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -192,10 +309,31 @@ final class EditorController {
     }
 
     func run(_ command: String) { if isTyping { call("wrenEditor.run(command)", ["command": command]) } }
+    /// Heading (h2) or Code (pre) for the paragraph, or back to a plain one.
+    func block(_ tag: String) { if isTyping { call("wrenEditor.block(tag)", ["tag": tag]) } }
     func toggleQuote() { if isTyping { call("wrenEditor.quote()") } }
     /// Swap the signature (HTML from `Draft.signatureInner`; empty takes it away).
     func setSignature(_ html: String) { call("wrenEditor.signature(html)", ["html": html]) }
     func saveSelection() { call("wrenEditor.save()") }
+
+    /// Pictures put in while writing, and ones already shown, by Content-ID: the editor shows them from here.
+    var pictures: [String: (data: Data, type: String)] = [:]
+
+    /// A picture into the text where you were typing (or at the top), shown from here straight away.
+    func insertPicture(_ data: Data, type: String, cid: String, name: String) {
+        pictures[cid] = (data, type)
+        if let view { view.window?.makeFirstResponder(view) }
+        call("wrenEditor.picture(cid, name)", ["cid": cid, "name": name])
+    }
+
+    /// Takes a picture out of the text again (when it couldn't be uploaded).
+    func removePicture(_ cid: String) {
+        pictures[cid] = nil
+        call("wrenEditor.unpicture(cid)", ["cid": cid])
+    }
+
+    /// Puts the caret at a point in the editor (from its top left), where something was dropped.
+    func caret(at point: CGPoint) { call("wrenEditor.caretAt(x, y)", ["x": Double(point.x), "y": Double(point.y)]) }
 
     func link(_ text: String) {
         guard let url = Self.linkURL(text) else { return }
@@ -212,9 +350,11 @@ final class EditorController {
     }
 }
 
-/// Files dropped on the editor are attached to the message, as anywhere else on the window.
+/// Files dropped on the editor: pictures go in the text where they're dropped, and other files are attached, as
+/// anywhere else on the window.
 final class EditorWebView: WKWebView {
     var onFiles: ([URL]) -> Void = { _ in }
+    weak var controller: EditorController?
 
     private func files(_ info: NSDraggingInfo) -> [URL] {
         info.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
@@ -231,12 +371,18 @@ final class EditorWebView: WKWebView {
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         let urls = files(sender)
         guard !urls.isEmpty else { return super.performDragOperation(sender) }
+        if urls.contains(where: RichEditor.isPicture) {
+            window?.makeFirstResponder(self)
+            let point = convert(sender.draggingLocation, from: nil)
+            controller?.caret(at: CGPoint(x: point.x, y: isFlipped ? point.y : bounds.height - point.y))
+        }
         onFiles(urls)
         return true
     }
 }
 
-/// Bold, italic, underline, links, lists and quotes for the editor, with the usual keyboard shortcuts.
+/// The web app's formatting for the editor: headings, bold, italic, underline, strikethrough, links, lists, quotes and
+/// code, and Remove Formatting, with the usual keyboard shortcuts.
 struct FormatBar: View {
     let state: FormatState
     let editor: EditorController
@@ -245,18 +391,11 @@ struct FormatBar: View {
 
     var body: some View {
         HStack(spacing: 2) {
-            button("Bold", "bold", on: state.bold, key: "b") { editor.run("bold") }
-            button("Italic", "italic", on: state.italic, key: "i") { editor.run("italic") }
-            button("Underline", "underline", on: state.underline, key: "u") { editor.run("underline") }
+            styles
             Divider().frame(height: 16).padding(.horizontal, 4)
-            button("Add Link", "link", on: false, key: "k") {
-                editor.saveSelection()
-                link = ""
-                linking = true
-            }
-            button("Bulleted List", "list.bullet", on: state.bullets, key: "7", shift: true) { editor.run("insertUnorderedList") }
-            button("Numbered List", "list.number", on: state.numbers, key: "8", shift: true) { editor.run("insertOrderedList") }
-            button("Quote", "text.quote", on: state.quote, key: "'") { editor.toggleQuote() }
+            blocks
+            Divider().frame(height: 16).padding(.horizontal, 4)
+            button("Remove Formatting", "eraser", on: false) { editor.run("removeFormat") }
             Spacer()
         }
         .padding(.horizontal, 10)
@@ -270,15 +409,38 @@ struct FormatBar: View {
         }
     }
 
-    private func button(_ title: String, _ symbol: String, on: Bool, key: Character, shift: Bool = false, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+    /// How the words look.
+    @ViewBuilder private var styles: some View {
+        button("Heading", "textformat.size", on: state.heading) { editor.block("h2") }
+        button("Bold", "bold", on: state.bold, key: "b") { editor.run("bold") }
+        button("Italic", "italic", on: state.italic, key: "i") { editor.run("italic") }
+        button("Underline", "underline", on: state.underline, key: "u") { editor.run("underline") }
+        button("Strikethrough", "strikethrough", on: state.strikethrough) { editor.run("strikeThrough") }
+    }
+
+    /// Links, lists, quotes and code.
+    @ViewBuilder private var blocks: some View {
+        button("Add Link", "link", on: false, key: "k") {
+            editor.saveSelection()
+            link = ""
+            linking = true
+        }
+        button("Bulleted List", "list.bullet", on: state.bullets, key: "7", shift: true) { editor.run("insertUnorderedList") }
+        button("Numbered List", "list.number", on: state.numbers, key: "8", shift: true) { editor.run("insertOrderedList") }
+        button("Quote", "text.quote", on: state.quote, key: "'") { editor.toggleQuote() }
+        button("Code", "chevron.left.forwardslash.chevron.right", on: state.code) { editor.block("pre") }
+    }
+
+    private func button(_ title: String, _ symbol: String, on: Bool, key: Character? = nil, shift: Bool = false, action: @escaping () -> Void) -> some View {
+        let shortcut: KeyboardShortcut? = key.map { KeyboardShortcut(KeyEquivalent($0), modifiers: shift ? [.command, .shift] : .command) }
+        return Button(action: action) {
             Image(systemName: symbol)
                 .frame(width: 24, height: 20)
                 .foregroundStyle(on ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
                 .background(on ? AnyShapeStyle(.tint.opacity(0.15)) : AnyShapeStyle(.clear), in: RoundedRectangle(cornerRadius: 4))
         }
         .buttonStyle(.borderless)
-        .keyboardShortcut(KeyEquivalent(key), modifiers: shift ? [.command, .shift] : .command)
+        .keyboardShortcut(shortcut)
         .help(title)
         .accessibilityLabel(title)
         .accessibilityAddTraits(on ? .isSelected : [])

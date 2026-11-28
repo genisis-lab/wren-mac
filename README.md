@@ -27,13 +27,16 @@ mail apps have to be turned on in Wren (Admin → Settings & policies → Securi
 - Right-click a mailbox to mark everything in it as read, or to empty the Trash or Junk; make, rename
   and delete labels there too
 - Compose in its own window: reply, reply all, forward (with attachments), attach files (or drop
-  them on the window), send now or later. Drafts are saved every 30 seconds while you write, and when
-  the window closes. Your signature from Wren keeps its formatting and changes with the From address
+  them on the window), put pictures in the text (paste, drop or Edit → Insert Picture…), send now or
+  later. Drafts are saved every 30 seconds while you write, and when the window closes. Your signature
+  from Wren keeps its formatting and changes with the From address
 - Undo Send: a sent message waits a few seconds (Settings → General) so ⌘Z or the Undo bar can stop it.
   Mailbox → Scheduled Messages… shows everything waiting to go out, to stop or change
 - A reminder before sending without a subject, or without an attachment you mention
-- Formatting as you write: bold, italic, underline (⌘B, ⌘I, ⌘U), links (⌘K), bulleted and numbered
-  lists and quotes. It's sent as HTML with a plain-text copy, and replies keep the quoted message's HTML
+- Formatting as you write, as on the web: headings, bold, italic, underline (⌘B, ⌘I, ⌘U), strikethrough,
+  links (⌘K), bulleted and numbered lists, quotes, code and Remove Formatting. It's sent as HTML with a
+  plain-text copy, with pictures inline; replies, forwards and reopened drafts keep the HTML and its
+  pictures. PGP mail is plain text, so with Encrypt or Sign on pictures go as attachments, as on the web
 - Calendar invitations show a card with what, when, where and who's asking, and Accept, Maybe and
   Decline (with a comment) send your answer to the organizer
 - Mailing-list mail has an Unsubscribe button: Wren asks the list or writes to it for you, as on the web
@@ -222,5 +225,5 @@ debug builds and only runs when `WREN_DEMO_OUT` is set.
 
 ## Not yet
 
-Pictures pasted on their own aren’t put in the message (attach them instead). Files you add with Encrypt on
-are encrypted when the message is sent, not as you add them (the web app does both).
+Files you add with Encrypt on are encrypted when the message is sent, not as you add them (the web app
+does both).

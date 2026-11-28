@@ -7,16 +7,41 @@ public struct Draft: Codable, Hashable, Sendable, Identifiable {
         public var name: String
         public var type: String
         public var size: Int
+        /// A picture in the text has a Content-ID, which the text shows it by (`<img src="cid:…">`).
+        public var cid: String?
 
-        public init(blobId: String, name: String, type: String, size: Int) {
+        public init(blobId: String, name: String, type: String, size: Int, cid: String? = nil) {
             self.blobId = blobId
             self.name = name
             self.type = type
             self.size = size
+            self.cid = cid
         }
 
         static func list(_ parts: [BodyPart]?) -> [File] {
             (parts ?? []).compactMap { p in p.blobId.map { File(blobId: $0, name: p.name ?? "attachment", type: p.type, size: p.size) } }
+        }
+
+        /// A message's parts as a draft keeps them: the pictures its HTML shows stay in the text (by Content-ID), and
+        /// the rest are files, as the reader lists them.
+        static func split(_ email: Email) -> (pictures: [File]?, files: [File]) {
+            let files = email.files
+            let pictures = (email.attachments ?? []).filter { !files.contains($0) }.compactMap { p in
+                p.blobId.map { File(blobId: $0, name: p.name ?? "picture", type: p.type, size: p.size, cid: p.cid) }
+            }
+            return (pictures.isEmpty ? nil : pictures, list(files))
+        }
+
+        /// A new picture's Content-ID: unique, and plain enough for any mail app (as the web app makes them).
+        public static func newPictureID() -> String {
+            "img-" + UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(16).lowercased() + "@inline"
+        }
+
+        /// The file as a part of the message: attached, or (with a Content-ID) shown in the text.
+        var part: JSON {
+            var p: [String: JSON] = ["blobId": .string(blobId), "name": .string(name), "type": .string(type), "disposition": cid == nil ? "attachment" : "inline"]
+            if let cid { p["cid"] = .string(cid) }
+            return .object(p)
         }
     }
 
@@ -34,6 +59,9 @@ public struct Draft: Codable, Hashable, Sendable, Identifiable {
     /// The message with formatting, when it has any (set it with `setHTML`, which keeps `body` in step).
     public var html: String?
     public var files: [File] = []
+    /// Pictures in the text, sent with it as inline parts (multipart/related). Optional so drafts kept by older
+    /// versions still open.
+    public var pictures: [File]?
     /// Send as a private link that stops working after 1, 7 or 30 days (Wren's extension).
     public var privateLinkDays: Int?
     /// Encrypt or sign with PGP when sent. Optional so drafts kept by older versions still open.
@@ -59,6 +87,20 @@ public struct Draft: Codable, Hashable, Sendable, Identifiable {
         body = plainText(fromHTML: html)
     }
 
+    /// The pictures still in the text: one taken out isn't sent (while writing, Undo can still bring it back).
+    public var picturesInText: [File] {
+        guard let html else { return [] }
+        var seen = Set<String>()
+        return (pictures ?? []).filter { file in file.cid.map { html.contains("cid:\($0)") && seen.insert($0).inserted } ?? false }
+    }
+
+    /// PGP mail goes as plain text, without the HTML that shows its pictures, so the pictures in the text are
+    /// attached instead (as the web app sends them).
+    public mutating func attachPictures() {
+        files += picturesInText.map { File(blobId: $0.blobId, name: $0.name, type: $0.type, size: $0.size) }
+        pictures = nil
+    }
+
     /// The Email/set create object for this draft. Addresses that don't parse yet are left out rather than
     /// losing the draft (sending checks `recipients` first).
     public func emailObject(from identity: Identity, draftsMailbox: String) throws -> JSON {
@@ -72,12 +114,24 @@ public struct Draft: Codable, Hashable, Sendable, Identifiable {
             "subject": .string(subject),
             "textBody": [["partId": "body", "type": "text/plain"]],
             "bodyValues": ["body": ["value": .string(body)]],
-            "attachments": .array(files.map { ["blobId": .string($0.blobId), "name": .string($0.name), "type": .string($0.type), "disposition": "attachment"] }),
+            "attachments": .array(files.map(\.part)),
         ]
         // Text and HTML both, so the server sends multipart/alternative; plain text alone without formatting.
         if let html {
             o["htmlBody"] = [["partId": "html", "type": "text/html"]]
             o["bodyValues"] = ["body": ["value": .string(body)], "html": ["value": .string(html)]]
+            // Pictures in the text go with the HTML in multipart/related, each found by its Content-ID. The whole
+            // structure is spelled out then, in place of textBody, htmlBody and attachments.
+            let shown = picturesInText
+            if !shown.isEmpty {
+                let text: JSON = ["partId": "body", "type": "text/plain"]
+                let rich: JSON = ["partId": "html", "type": "text/html"]
+                let related: JSON = ["type": "multipart/related", "subParts": .array([rich] + shown.map(\.part))]
+                let alternative: JSON = ["type": "multipart/alternative", "subParts": .array([text, related])]
+                let mixed: JSON = ["type": "multipart/mixed", "subParts": .array([alternative] + files.map(\.part))]
+                o["bodyStructure"] = files.isEmpty ? alternative : mixed
+                for key in ["textBody", "htmlBody", "attachments"] { o.removeValue(forKey: key) }
+            }
         }
         if let inReplyTo { o["inReplyTo"] = .array(inReplyTo.map(JSON.string)) }
         if let references { o["references"] = .array(references.map(JSON.string)) }
@@ -146,6 +200,8 @@ public struct Draft: Codable, Hashable, Sendable, Identifiable {
         let sigIdentity = signature ? identity : nil
         d.body = signatureBlock(sigIdentity) + "\n\n\(when)\(who) wrote:\n\n" + quote(email.text)
         d.html = signatureHTML(sigIdentity) + quoted(email, intro: "\(when)\(who) wrote:")
+        // The quote keeps its pictures (Wren copies them into the draft, as it does a forward's files).
+        d.pictures = File.split(email).pictures
         return d
     }
 
@@ -162,7 +218,8 @@ public struct Draft: Codable, Hashable, Sendable, Identifiable {
         d.body = signatureBlock(sigIdentity) + "\n\n" + header.joined(separator: "\n") + "\n\n" + email.text
         d.html = signatureHTML(sigIdentity) + html(fromText: "\n\n" + header.joined(separator: "\n")) + quoted(email, intro: nil)
         // Wren copies another message's attachments into the draft, so they're sent along without downloading them.
-        d.files = File.list(email.attachments)
+        // Pictures the message shows stay in its text.
+        (d.pictures, d.files) = File.split(email)
         return d
     }
 
@@ -175,7 +232,7 @@ public struct Draft: Codable, Hashable, Sendable, Identifiable {
         d.subject = email.subject ?? ""
         d.body = email.text
         d.html = email.html
-        d.files = File.list(email.attachments)
+        (d.pictures, d.files) = File.split(email)
         d.replaces = email.id
         return d
     }
@@ -203,13 +260,7 @@ public struct Draft: Codable, Hashable, Sendable, Identifiable {
 
     /// What you wrote yourself: the message without the quote it answers or forwards, and without the signature.
     public var ownText: String {
-        if let html {
-            var mine = html
-            for marker in ["<div class=\"wren-quote\"", "<div class=\"wren-signature\""] {
-                if let r = mine.range(of: marker) { mine = String(mine[..<r.lowerBound]) }
-            }
-            return plainText(fromHTML: mine)
-        }
+        if let mine = ownHTML { return plainText(fromHTML: mine) }
         // Plain text: up to the quote's "wrote:" line or "Begin forwarded message:", leaving out quoted lines.
         var lines: [Substring] = []
         for line in body.split(separator: "\n", omittingEmptySubsequences: false) {
@@ -219,10 +270,21 @@ public struct Draft: Codable, Hashable, Sendable, Identifiable {
         return lines.joined(separator: "\n")
     }
 
+    /// The HTML of what you wrote yourself, without the quote and the signature (nil for plain text).
+    private var ownHTML: String? {
+        guard var mine = html else { return nil }
+        for marker in ["<div class=\"wren-quote\"", "<div class=\"wren-signature\""] {
+            if let r = mine.range(of: marker) { mine = String(mine[..<r.lowerBound]) }
+        }
+        return mine
+    }
+
     /// Whether what you wrote talks about an attachment ("attached", "see attachment", "enclosed") while nothing is
-    /// attached: the reminder Mail gives before sending.
+    /// attached, nor a picture put in what you wrote: the reminder Mail gives before sending.
     public var forgotAttachment: Bool {
-        files.isEmpty && ownText.range(of: #"(?i)\b(attach(ed|ing|ment|ments)?|enclosed|pfa)\b"#, options: .regularExpression) != nil
+        let mine = ownHTML ?? ""
+        let picture = picturesInText.contains { $0.cid.map { mine.contains("cid:\($0)") } ?? false }
+        return files.isEmpty && !picture && ownText.range(of: #"(?i)\b(attach(ed|ing|ment|ments)?|enclosed|pfa)\b"#, options: .regularExpression) != nil
     }
 
     /// Plain text as editor HTML: escaped, with line breaks kept.
@@ -381,7 +443,7 @@ public func plainText(fromHTML html: String) -> String {
     }
     for (pattern, replacement) in [
         ("(?i)<br\\s*/?>", "\n"),
-        ("(?i)</(p|div|tr|li|h[1-6]|blockquote|table)\\s*>", "\n"),
+        ("(?i)</(p|div|tr|li|h[1-6]|blockquote|table|pre)\\s*>", "\n"),
         ("(?i)<li\\b[^>]*>", "• "),
         ("(?s)<[^>]+>", ""),
     ] {
