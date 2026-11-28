@@ -884,9 +884,13 @@ final class MailStore {
             let read = change.on ?? true
             try await update(read ? emails.filter(\.isUnread) : newest, in: place) { _ in Patch.keyword("$seen", read) }
         case .flag:
-            // Flagging flags the newest message; unflagging clears every flag in the conversation.
-            let flag = change.on ?? true
-            try await update(flag ? newest : emails.filter(\.isFlagged), in: place) { _ in Patch.keyword("$flagged", flag) }
+            // A star goes on the newest message; taking it off takes every star off the conversation.
+            let star = change.on ?? true
+            try await update(star ? newest : emails.filter(\.isFlagged), in: place) { _ in Patch.keyword("$flagged", star) }
+        case .important:
+            // Important, or not, is the whole conversation, as on the web.
+            let important = change.on ?? true
+            try await update(emails.filter { $0.isImportant != important }, in: place) { _ in Patch.keyword("$important", important) }
         case .label:
             guard let label = change.label else { return [] }
             try await update(emails, in: place) { _ in Patch.label(label, change.on ?? true) }
@@ -925,9 +929,12 @@ final class MailStore {
                 if change.place.mailbox == place.mailbox { list.removeAll { ids.contains($0.id) } }
             case .label where change.on == false && change.label == place.mailbox:
                 list.removeAll { ids.contains($0.id) }
-            case .read, .flag:
-                let keyword = change.kind == .read ? "$seen" : "$flagged"
-                for i in list.indices where ids.contains(list[i].id) { list[i].email.keywords[keyword] = change.on == true ? true : nil }
+            case .read, .flag, .important:
+                // On the messages `perform` changes: the newest one when marking unread or adding a star.
+                let on = change.on == true
+                let keyword = change.kind == .read ? "$seen" : change.kind == .flag ? "$flagged" : "$important"
+                let newestOnly = change.kind == .read ? !on : change.kind == .flag && on
+                for i in list.indices where ids.contains(list[i].id) { list[i].setKeyword(keyword, on, in: change.place.mailbox, newestOnly: newestOnly) }
             default:
                 break
             }
@@ -1039,7 +1046,7 @@ final class MailStore {
     }
 
     func setRead(_ ids: Set<String>, _ read: Bool, in only: MailboxRef? = nil) async {
-        updateRows(ids) { $0.keywords["$seen"] = read ? true : nil }
+        updateRows(ids, "$seen", read, newestOnly: !read)
         let groups = only.map { [$0: ids] } ?? places(ids)
         for (place, ids) in groups {
             await apply(QueuedChange(.read, in: place, ids: ids, on: read))
@@ -1050,7 +1057,10 @@ final class MailStore {
     private func markRead(_ emails: [Email]) async {
         guard let place = threadPlace else { return }
         let ids = Set(emails.map(\.id))
-        updateRows(Set(emails.map(\.threadId))) { $0.keywords["$seen"] = true }
+        let threads = Set(emails.map(\.threadId))
+        for i in conversations.indices where threads.contains(conversations[i].id) {
+            conversations[i].setKeyword("$seen", true, for: ids.union([conversations[i].email.id]))
+        }
         for i in thread.indices where ids.contains(thread[i].id) { thread[i].keywords["$seen"] = true }
         do {
             try await update(emails, in: place) { _ in Patch.keyword("$seen", true) }
@@ -1061,21 +1071,38 @@ final class MailStore {
         }
     }
 
-    func toggleFlag(_ ids: Set<String>) async {
-        let rows = conversations.filter { ids.contains($0.id) }
-        let flag = !rows.allSatisfy(\.email.isFlagged)
-        updateRows(ids) { $0.keywords["$flagged"] = flag ? true : nil }
+    /// Add a star to these conversations, or take it off when they all have one ($flagged).
+    func toggleStar(_ ids: Set<String>) async {
+        let star = !conversations.filter { ids.contains($0.id) }.allSatisfy { isStarred($0) }
+        updateRows(ids, "$flagged", star, newestOnly: star)
         let groups = places(ids)
         for (place, ids) in groups {
-            await apply(QueuedChange(.flag, in: place, ids: ids, on: flag))
+            await apply(QueuedChange(.flag, in: place, ids: ids, on: star))
         }
         await refresh(groups.keys)
     }
 
-    /// Whether every selected conversation is flagged (so Flag reads Unflag).
-    var selectionIsFlagged: Bool {
+    /// Mark these conversations as important, or not when they all are ($important).
+    func toggleImportant(_ ids: Set<String>) async {
+        let important = !conversations.filter { ids.contains($0.id) }.allSatisfy { isImportant($0) }
+        updateRows(ids, "$important", important)
+        let groups = places(ids)
+        for (place, ids) in groups {
+            await apply(QueuedChange(.important, in: place, ids: ids, on: important))
+        }
+        await refresh(groups.keys)
+    }
+
+    /// Whether every selected conversation has a star (so Add Star reads Remove Star).
+    var selectionIsStarred: Bool {
         let rows = conversations.filter { selectedThreads.contains($0.id) }
-        return !rows.isEmpty && rows.allSatisfy(\.email.isFlagged)
+        return !rows.isEmpty && rows.allSatisfy { isStarred($0) }
+    }
+
+    /// Whether every selected conversation is important (so Mark as Important reads Mark as Not Important).
+    var selectionIsImportant: Bool {
+        let rows = conversations.filter { selectedThreads.contains($0.id) }
+        return !rows.isEmpty && rows.allSatisfy { isImportant($0) }
     }
 
     /// Snoozing is for the Inbox and Archive, in accounts whose server supports it.
@@ -1203,9 +1230,20 @@ final class MailStore {
         await refresh(login)
     }
 
-    private func updateRows(_ ids: Set<String>, _ change: (inout Email) -> Void) {
-        for i in conversations.indices where ids.contains(conversations[i].id) { change(&conversations[i].email) }
+    /// Show a change in the rows before the server has it: on each conversation's messages in the mailbox it's shown
+    /// from (or only the newest there), as `perform` makes it.
+    private func updateRows(_ ids: Set<String>, _ keyword: String, _ on: Bool, newestOnly: Bool = false) {
+        for i in conversations.indices where ids.contains(conversations[i].id) {
+            conversations[i].setKeyword(keyword, on, in: place(of: conversations[i].id)?.mailbox, newestOnly: newestOnly)
+        }
     }
+
+    // MARK: Rows
+
+    /// Whether a row has unread mail, a star or Important in the mailbox it's shown from (what its actions change).
+    func isUnread(_ c: Conversation) -> Bool { c.messages(in: place(of: c.id)?.mailbox).contains(where: \.isUnread) }
+    func isStarred(_ c: Conversation) -> Bool { c.messages(in: place(of: c.id)?.mailbox).contains(where: \.isFlagged) }
+    func isImportant(_ c: Conversation) -> Bool { c.messages(in: place(of: c.id)?.mailbox).contains(where: \.isImportant) }
 
     /// Take rows out of the list right away; when the selection goes with them, select the next one, as Mail does.
     private func removeFromList(_ ids: Set<String>) {

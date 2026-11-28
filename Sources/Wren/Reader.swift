@@ -66,10 +66,16 @@ struct ReaderPane: View {
                 .disabled(!store.canReply)
         }
         ToolbarItemGroup {
-            let flagged = store.selectionIsFlagged
-            Button { act { await $0.toggleFlag($1) } } label: { Label(flagged ? "Unflag" : "Flag", systemImage: flagged ? "flag.slash" : "flag") }
-                .help(flagged ? "Unflag" : "Flag")
+            let starred = store.selectionIsStarred
+            Button { act { await $0.toggleStar($1) } } label: { Label(starred ? "Remove Star" : "Add Star", systemImage: starred ? "star.slash" : "star") }
+                .help(starred ? "Remove Star" : "Add Star")
                 .disabled(none)
+            let important = store.selectionIsImportant
+            Button { act { await $0.toggleImportant($1) } } label: {
+                Label(important ? "Mark as Not Important" : "Mark as Important", systemImage: important ? "flag.slash" : "flag")
+            }
+            .help(important ? "Mark as Not Important" : "Mark as Important")
+            .disabled(none)
             Menu {
                 ForEach(SnoozeTime.snoozeChoices(), id: \.title) { choice in
                     Button(choice.title) { act { await $0.snooze($1, until: choice.date) } }

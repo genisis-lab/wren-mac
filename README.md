@@ -10,16 +10,17 @@ mail apps have to be turned on in Wren (Admin → Settings & policies → Securi
   mail; every conversation in Snoozed, every message in Drafts), with a Dock badge of unread conversations
 - Opens with your mail showing, and shows what you've looked at when you're offline: the last list
   of each mailbox and the 150 conversations you opened most recently are kept on your Mac. What you
-  move, read, flag, label or snooze offline is sent when Wren can be reached again (even after quitting)
+  move, read, star, mark as important, label or snooze offline is sent when Wren can be reached again
+  (even after quitting)
 - Conversations, search as you type with the matching words marked (in the mailbox you're looking at,
   or All Mailboxes), and a reader that folds older messages
 - Double-click a conversation (or ⌘O) to open it in a window of its own; Print (⌘P); find words in a
   conversation (⌘F, then ⌘G); Raw Source (⌥⌘U) shows a message exactly as it arrived; View → Bigger
   and Smaller (⌘+, ⌘-) change the size of message text
 - Show only unread mail (⌘L, or the filter button above the list)
-- Archive, Trash, Junk, Move to Inbox (and Move to), flag, read/unread, labels and snooze, from the
-  toolbar, the Message menu, swipes, right-click and VoiceOver's actions; moves can be undone with ⌘Z.
-  Drag conversations onto a mailbox or label in the sidebar
+- Archive, Trash, Junk, Move to Inbox (and Move to), stars (⇧⌘L), Important, read/unread, labels and
+  snooze, from the toolbar, the Message menu, swipes, right-click and VoiceOver's actions; moves can be
+  undone with ⌘Z. Drag conversations onto a mailbox or label in the sidebar
 - Right-click a mailbox to mark everything in it as read, or to empty the Trash or Junk; make, rename
   and delete labels there too
 - Compose in its own window: reply, reply all, forward (with attachments), attach files (or drop

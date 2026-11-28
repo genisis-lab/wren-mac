@@ -3,7 +3,8 @@ import Foundation
 /// A change to some conversations made while the server couldn't be reached: kept on this Mac (so it survives
 /// quitting) and sent when the connection is back. What it does is worked out again then, from the server's mail.
 struct QueuedChange: Codable, Equatable, Identifiable {
-    enum Kind: String, Codable { case move, read, flag, label, snooze }
+    /// `flag` is a star ($flagged), `important` is $important.
+    enum Kind: String, Codable { case move, read, flag, label, snooze, important }
 
     var id = UUID()
     var kind: Kind
@@ -12,7 +13,7 @@ struct QueuedChange: Codable, Equatable, Identifiable {
     var threadIds: [String]
     /// The folder to move to (a role: inbox, archive, junk, trash).
     var role: String?
-    /// Read, flagged or labelled (or not).
+    /// Read, starred, important or labelled (or not).
     var on: Bool?
     var label: String?
     var until: Date?

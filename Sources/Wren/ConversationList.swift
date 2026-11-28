@@ -93,20 +93,32 @@ private struct RowActions: ViewModifier {
     let conversation: Conversation
 
     func body(content: Content) -> some View {
-        swipes(spoken(content))
+        swipes(moves(marks(content)))
     }
 
-    /// VoiceOver's Actions rotor: what swipes and the right-click menu do.
-    private func spoken(_ content: Content) -> some View {
+    /// VoiceOver's Actions rotor: what swipes and the right-click menu do. First reading, stars and Important…
+    private func marks(_ content: Content) -> some View {
         let id = conversation.id
-        let unread = conversation.email.isUnread
+        let unread = store.isUnread(conversation)
+        let read: String = unread ? "Mark as Read" : "Mark as Unread"
+        let star: String = store.isStarred(conversation) ? "Remove Star" : "Add Star"
+        let important: String = store.isImportant(conversation) ? "Mark as Not Important" : "Mark as Important"
         return content
-            .accessibilityAction(named: unread ? "Mark as Read" : "Mark as Unread") {
+            .accessibilityAction(named: read) {
                 Task { await store.setRead([id], unread) }
             }
-            .accessibilityAction(named: conversation.email.isFlagged ? "Unflag" : "Flag") {
-                Task { await store.toggleFlag([id]) }
+            .accessibilityAction(named: star) {
+                Task { await store.toggleStar([id]) }
             }
+            .accessibilityAction(named: important) {
+                Task { await store.toggleImportant([id]) }
+            }
+    }
+
+    /// …then moving it, and opening it on its own.
+    private func moves(_ content: some View) -> some View {
+        let id = conversation.id
+        return content
             .accessibilityAction(named: store.canMoveToInbox ? "Move to Inbox" : "Archive") {
                 Task {
                     if store.canMoveToInbox { await store.moveToInbox([id]) } else { await store.archive([id]) }
@@ -120,7 +132,8 @@ private struct RowActions: ViewModifier {
 
     private func swipes(_ content: some View) -> some View {
         let id = conversation.id
-        let unread = conversation.email.isUnread
+        let unread = store.isUnread(conversation)
+        let starred = store.isStarred(conversation)
         return content
             .swipeActions(edge: .leading) {
                 Button {
@@ -129,6 +142,12 @@ private struct RowActions: ViewModifier {
                     Label(unread ? "Read" : "Unread", systemImage: unread ? "envelope.open" : "envelope.badge")
                 }
                 .tint(.blue)
+                Button {
+                    Task { await store.toggleStar([id]) }
+                } label: {
+                    Label(starred ? "Remove Star" : "Add Star", systemImage: starred ? "star.slash" : "star")
+                }
+                .tint(.orange)
             }
             .swipeActions(edge: .trailing) {
                 Button(role: .destructive) {
@@ -209,7 +228,10 @@ struct ConversationRow: View {
                     }
                     Spacer(minLength: 4)
                     if email.isFlagged {
-                        Image(systemName: "flag.fill").imageScale(.small).foregroundStyle(.orange)
+                        Image(systemName: "star.fill").imageScale(.small).foregroundStyle(Color.star)
+                    }
+                    if email.isImportant {
+                        Image(systemName: "flag.fill").imageScale(.small).foregroundStyle(Color.star)
                     }
                     if email.hasAttachment == true {
                         Image(systemName: "paperclip").imageScale(.small).foregroundStyle(.secondary)
@@ -254,7 +276,8 @@ struct ConversationRow: View {
     private var accessibilityText: String {
         var parts: [String] = []
         if email.isUnread { parts.append("Unread") }
-        if email.isFlagged { parts.append("Flagged") }
+        if email.isFlagged { parts.append("Starred") }
+        if email.isImportant { parts.append("Important") }
         parts.append((showRecipients ? "To " : "From ") + who)
         parts.append(subject)
         if conversation.count > 1 { parts.append("\(conversation.count) messages") }
@@ -275,6 +298,11 @@ func listDate(_ date: Date?, now: Date = .now, calendar: Calendar = .current) ->
     return date.formatted(date: .numeric, time: .omitted)
 }
 
+extension Color {
+    /// The web's star (and Important) yellow, #f4b400.
+    static let star = Color(red: 244 / 255, green: 180 / 255, blue: 0)
+}
+
 /// The actions for some conversations, in the list's context menu.
 struct MessageActions: View {
     let ids: Set<String>
@@ -283,9 +311,12 @@ struct MessageActions: View {
     var body: some View {
         let role = store.currentRole ?? ""
         let rows = store.conversations.filter { ids.contains($0.id) }
-        let anyUnread = rows.contains { $0.email.isUnread }
+        let anyUnread = rows.contains { store.isUnread($0) }
+        let starred = rows.allSatisfy { store.isStarred($0) }
+        let important = rows.allSatisfy { store.isImportant($0) }
         Button(anyUnread ? "Mark as Read" : "Mark as Unread") { Task { await store.setRead(ids, anyUnread) } }
-        Button(rows.allSatisfy(\.email.isFlagged) ? "Unflag" : "Flag") { Task { await store.toggleFlag(ids) } }
+        Button(starred ? "Remove Star" : "Add Star") { Task { await store.toggleStar(ids) } }
+        Button(important ? "Mark as Not Important" : "Mark as Important") { Task { await store.toggleImportant(ids) } }
         Divider()
         if store.canMoveToInbox {
             Button("Move to Inbox") { Task { await store.moveToInbox(ids) } }

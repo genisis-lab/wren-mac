@@ -240,8 +240,10 @@ struct MailCommands: Commands {
             Button("Mark as Unread") { act { await $0.setRead($1, false) } }
                 .keyboardShortcut("u", modifiers: [.command, .shift])
                 .disabled(selection.isEmpty)
-            Button(store.selectionIsFlagged ? "Unflag" : "Flag") { act { await $0.toggleFlag($1) } }
+            Button(store.selectionIsStarred ? "Remove Star" : "Add Star") { act { await $0.toggleStar($1) } }
                 .keyboardShortcut("l", modifiers: [.command, .shift])
+                .disabled(selection.isEmpty)
+            Button(store.selectionIsImportant ? "Mark as Not Important" : "Mark as Important") { act { await $0.toggleImportant($1) } }
                 .disabled(selection.isEmpty)
             Menu("Snooze") {
                 ForEach(SnoozeTime.snoozeChoices(), id: \.title) { choice in
