@@ -14,6 +14,9 @@ mail apps have to be turned on in Wren (Admin → Settings & policies → Securi
   (even after quitting)
 - Conversations, search as you type with the matching words marked (in the mailbox you're looking at,
   or All Mailboxes), and a reader that folds older messages
+- Rows as on the web: the last three people in the conversation ("me" for you, bold when they wrote
+  something unread), stars and Important, "Draft", the Inbox and up to three labels, the account in All
+  Inboxes and when snoozed mail comes back; in dark mode unread rows sit on a lighter band
 - Double-click a conversation (or ⌘O) to open it in a window of its own; Print (⌘P); find words in a
   conversation (⌘F, then ⌘G); Raw Source (⌥⌘U) shows a message exactly as it arrived; View → Bigger
   and Smaller (⌘+, ⌘-) change the size of message text

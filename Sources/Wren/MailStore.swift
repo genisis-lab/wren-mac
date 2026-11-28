@@ -588,10 +588,14 @@ final class MailStore {
                 guard let place = place(of: conversations[i].id), email.mailboxIds[place.mailbox] == true else { return false }
                 conversations[i].email.keywords = email.keywords
                 conversations[i].email.mailboxIds = email.mailboxIds
-            } else if let row = conversations.first(where: { $0.id == email.threadId }) {
+                conversations[i].update(member: email)
+            } else if let i = conversations.firstIndex(where: { $0.id == email.threadId }) {
                 // A newer message of a conversation in the list, now in its mailbox, becomes the row.
+                let row = conversations[i]
                 guard let place = place(of: row.id) else { return false }
                 if email.mailboxIds[place.mailbox] == true, (email.receivedAt ?? .distantPast) > (row.email.receivedAt ?? .distantPast) { return false }
+                // Another of its messages: who the row names, and which of them is bold, may change.
+                conversations[i].update(member: email)
             } else if shown.contains(where: { email.mailboxIds[$0.mailbox] == true }) {
                 return false
             }
@@ -1244,6 +1248,31 @@ final class MailStore {
     func isUnread(_ c: Conversation) -> Bool { c.messages(in: place(of: c.id)?.mailbox).contains(where: \.isUnread) }
     func isStarred(_ c: Conversation) -> Bool { c.messages(in: place(of: c.id)?.mailbox).contains(where: \.isFlagged) }
     func isImportant(_ c: Conversation) -> Bool { c.messages(in: place(of: c.id)?.mailbox).contains(where: \.isImportant) }
+
+    /// How the list shows a row: who's in it, its markers and chips, as Wren on the web shows them.
+    func look(of c: Conversation) -> RowLook {
+        guard let place = place(of: c.id), let login = login(place.login) else {
+            return RowLook(summary: c.summary(RowContext(mailbox: "", roles: [:], me: [])), role: currentRole)
+        }
+        let boxes = login.mailboxes[place.account] ?? []
+        let roles = Dictionary(boxes.compactMap { box in box.role.map { (box.id, $0) } }, uniquingKeysWith: { a, _ in a })
+        let account = login.accounts.first { $0.id == place.account }
+        var me = Set((login.identities[place.account] ?? []).map { $0.email.lowercased() })
+        if account?.isPersonal == true { me.insert(login.username.lowercased()) }
+        let summary = c.summary(RowContext(mailbox: place.mailbox, roles: roles, me: me))
+        var look = RowLook(summary: summary, role: roles[place.mailbox])
+        // Labels in the sidebar's order; the row has room for three.
+        look.labels = boxes.filter { $0.role == nil && summary.labels.contains($0.id) }.prefix(3).map(\.name)
+        if searchingEverywhere {
+            // Each row's own folder says where it is.
+            look.place = mailbox(place)?.name
+            look.inboxChip = false
+        } else if selectedMailbox == .allInboxes {
+            look.place = account.map { $0.isPersonal ? login.username : $0.name }
+        }
+        if look.role == "snoozed" { look.wakes = c.email.snoozed?.until }
+        return look
+    }
 
     /// Take rows out of the list right away; when the selection goes with them, select the next one, as Mail does.
     private func removeFromList(_ ids: Set<String>) {
