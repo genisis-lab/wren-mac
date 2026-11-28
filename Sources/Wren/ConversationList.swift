@@ -40,13 +40,7 @@ struct ConversationList: View {
         .id(store.listEpoch)
         .overlay {
             if store.conversations.isEmpty && !store.isLoading {
-                if !store.search.isEmpty {
-                    ContentUnavailableView.search(text: store.search)
-                } else if store.unreadOnly {
-                    ContentUnavailableView("No Unread Messages", systemImage: "tray")
-                } else {
-                    ContentUnavailableView("No Messages", systemImage: "tray")
-                }
+                EmptyListView()
             }
         }
         .navigationTitle(store.mailbox(store.selectedMailbox)?.name ?? "Wren")
@@ -126,8 +120,21 @@ private struct RowActions: ViewModifier {
             }
     }
 
-    /// …then moving it, and opening it on its own.
+    /// …then moving it (in Scheduled, stopping it or editing it), and opening it on its own.
+    @ViewBuilder
     private func moves(_ content: some View) -> some View {
+        let id = conversation.id
+        if store.selectedView == .scheduled {
+            content
+                .accessibilityAction(named: "Stop Sending") { Task { await store.stopSending([id]) } }
+                .accessibilityAction(named: "Edit") { Task { await store.stopSending([id], edit: true) } }
+                .accessibilityAction(named: "Open in New Window") { store.openInWindow(id) }
+        } else {
+            movable(content)
+        }
+    }
+
+    private func movable(_ content: some View) -> some View {
         let id = conversation.id
         return content
             .accessibilityAction(named: store.canMoveToInbox ? "Move to Inbox" : "Archive") {
@@ -161,12 +168,15 @@ private struct RowActions: ViewModifier {
                 .tint(.orange)
             }
             .swipeActions(edge: .trailing) {
-                Button(role: .destructive) {
-                    Task { await store.trash([id]) }
-                } label: {
-                    Label("Trash", systemImage: "trash")
+                // Mail waiting to go out is stopped from its menu, not moved.
+                if store.selectedView != .scheduled {
+                    Button(role: .destructive) {
+                        Task { await store.trash([id]) }
+                    } label: {
+                        Label("Trash", systemImage: "trash")
+                    }
                 }
-                if !["archive", "drafts", "sent"].contains(store.currentRole ?? "") {
+                if !["archive", "drafts", "sent", "scheduled"].contains(store.currentRole ?? "") {
                     Button {
                         Task { await store.archive([id]) }
                     } label: {
@@ -214,6 +224,8 @@ struct RowLook {
     var place: String?
     /// When it comes back, in Snoozed.
     var wakes: Date?
+    /// When it goes out, in Scheduled.
+    var sends: Date?
 
     init(summary: RowSummary, role: String?) {
         self.summary = summary
@@ -252,7 +264,7 @@ struct ConversationRow: View {
                     RowNames(look: look, quiet: quiet)
                     Spacer(minLength: 4)
                     RowMarkers(look: look, hasAttachment: email.hasAttachment == true)
-                    RowDate(date: email.receivedAt, wakes: look.wakes)
+                    RowDate(date: look.sends ?? email.receivedAt, wakes: look.wakes)
                 }
                 RowSubject(look: look, quiet: quiet, subject: conversation.snippet?.subject.map(highlighted) ?? AttributedString(subject))
                 Text(conversation.snippet?.preview.map(highlighted) ?? AttributedString(email.preview ?? ""))
@@ -297,7 +309,7 @@ struct ConversationRow: View {
         if look.inboxChip { parts.append("In Inbox") }
         if !look.labels.isEmpty { parts.append("Labels " + look.labels.joined(separator: ", ")) }
         if let place = look.place { parts.append("In \(place)") }
-        parts.append(look.wakes.map { "Comes back \(snoozedText($0))" } ?? ListDate.short(email.receivedAt))
+        parts.append(look.wakes.map { "Comes back \(snoozedText($0))" } ?? look.sends.map { "Goes out \(ListDate.short($0))" } ?? ListDate.short(email.receivedAt))
         if let preview = email.preview, !preview.isEmpty { parts.append(preview) }
         return parts.joined(separator: ", ")
     }
@@ -432,7 +444,40 @@ struct MessageActions: View {
         Button(starred ? "Remove Star" : "Add Star") { Task { await store.toggleStar(ids) } }
         Button(important ? "Mark as Not Important" : "Mark as Important") { Task { await store.toggleImportant(ids) } }
         Divider()
-        if store.canMoveToInbox {
+        if store.selectedView == .scheduled {
+            // Mail waiting to go out isn't moved or snoozed: it's stopped (back to Drafts), or stopped to change.
+            Button("Stop Sending") { Task { await store.stopSending(ids) } }
+            Button("Edit") { Task { await store.stopSending(ids, edit: true) } }
+                .disabled(ids.count != 1)
+        } else {
+            MoveActions(ids: ids, role: role)
+        }
+        if store.canSnooze(ids) {
+            Menu("Snooze") { SnoozeChoices(store: store, ids: ids) }
+        }
+        if let ref = store.selectedMailbox, ref != .allInboxes {
+            Menu("Labels") {
+                ForEach(store.labels(in: ref)) { label in
+                    Toggle(label.name, isOn: Binding(
+                        get: { store.hasLabel(label, ids) },
+                        set: { on in Task { await store.setLabel(label, on, for: ids) } }
+                    ))
+                }
+                if !store.labels(in: ref).isEmpty { Divider() }
+                Button("New Label…") { store.labelEditor = LabelEdit(login: ref.login, account: ref.account, labelling: ids) }
+            }
+        }
+    }
+}
+
+/// The context menu's moves: back to the Inbox, Archive, Trash, Junk and Move to.
+private struct MoveActions: View {
+    let ids: Set<String>
+    let role: String
+    @Environment(MailStore.self) private var store
+
+    var body: some View {
+        if store.offersMoveToInbox {
             Button("Move to Inbox") { Task { await store.moveToInbox(ids) } }
         }
         if !["archive", "drafts", "sent"].contains(role) {
@@ -449,24 +494,24 @@ struct MessageActions: View {
                 }
             }
         }
-        if store.canSnooze {
-            Menu("Snooze") {
-                ForEach(SnoozeTime.snoozeChoices(), id: \.title) { choice in
-                    Button(choice.title) { Task { await store.snooze(ids, until: choice.date) } }
-                }
-            }
-        }
-        if let ref = store.selectedMailbox, ref != .allInboxes {
-            Menu("Labels") {
-                ForEach(store.labels(in: ref)) { label in
-                    Toggle(label.name, isOn: Binding(
-                        get: { store.hasLabel(label, ids) },
-                        set: { on in Task { await store.setLabel(label, on, for: ids) } }
-                    ))
-                }
-                if !store.labels(in: ref).isEmpty { Divider() }
-                Button("New Label…") { store.labelEditor = LabelEdit(login: ref.login, account: ref.account, labelling: ids) }
-            }
+    }
+}
+
+/// What the list says when it's empty: no matches for a search, no unread mail, or the web's words for the
+/// mailbox or view shown.
+private struct EmptyListView: View {
+    @Environment(MailStore.self) private var store
+
+    var body: some View {
+        if !store.search.isEmpty {
+            ContentUnavailableView.search(text: store.search)
+        } else if store.unreadOnly {
+            ContentUnavailableView("No Unread Messages", systemImage: "tray")
+        } else if let box = store.mailbox(store.selectedMailbox) {
+            let empty = EmptyList.text(role: box.role, allInboxes: store.selectedMailbox == .allInboxes)
+            ContentUnavailableView(empty.title, systemImage: MailboxRow.icon(for: box), description: empty.message.map { Text($0) })
+        } else {
+            ContentUnavailableView("No Messages", systemImage: "tray")
         }
     }
 }

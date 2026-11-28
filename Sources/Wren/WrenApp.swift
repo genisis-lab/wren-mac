@@ -205,7 +205,8 @@ struct MailCommands: Commands {
             }
             .disabled(!signedIn)
             Divider()
-            Button("Scheduled Messages…") { store.showingScheduled = true }
+            // The Scheduled view, where its rows can be stopped or opened to change.
+            Button("Scheduled Messages") { store.showScheduled() }
                 .disabled(!signedIn)
         }
         CommandMenu("Message") {
@@ -224,9 +225,9 @@ struct MailCommands: Commands {
             Divider()
             Button("Archive") { act { await $0.archive($1) } }
                 .keyboardShortcut("a", modifiers: [.command, .control])
-                .disabled(selection.isEmpty || ["archive", "drafts", "sent"].contains(store.currentRole ?? ""))
+                .disabled(selection.isEmpty || ["archive", "drafts", "sent", "scheduled"].contains(store.currentRole ?? ""))
             Button("Move to Inbox") { act { await $0.moveToInbox($1) } }
-                .disabled(selection.isEmpty || !store.canMoveToInbox)
+                .disabled(selection.isEmpty || !store.offersMoveToInbox)
             Menu("Move to") {
                 ForEach(store.moveTargets, id: \.self) { target in
                     Button(MailStore.folderName(target)) { act { await $0.move($1, toFolder: target) } }
@@ -235,10 +236,10 @@ struct MailCommands: Commands {
             .disabled(selection.isEmpty || store.moveTargets.isEmpty)
             Button(store.currentRole == "trash" ? "Delete Forever…" : "Move to Trash") { act { await $0.trash($1) } }
                 .keyboardShortcut(.delete, modifiers: .command)
-                .disabled(selection.isEmpty)
+                .disabled(selection.isEmpty || store.selectedView == .scheduled)
             Button(store.currentRole == "junk" ? "Not Junk" : "Move to Junk") { act { await $0.junk($1) } }
                 .keyboardShortcut("j", modifiers: [.command, .shift])
-                .disabled(selection.isEmpty || ["drafts", "sent"].contains(store.currentRole ?? ""))
+                .disabled(selection.isEmpty || ["drafts", "sent", "scheduled"].contains(store.currentRole ?? ""))
             Divider()
             Button("Mark as Read") { act { await $0.setRead($1, true) } }
                 .disabled(selection.isEmpty)
@@ -250,12 +251,8 @@ struct MailCommands: Commands {
                 .disabled(selection.isEmpty)
             Button(store.selectionIsImportant ? "Mark as Not Important" : "Mark as Important") { act { await $0.toggleImportant($1) } }
                 .disabled(selection.isEmpty)
-            Menu("Snooze") {
-                ForEach(SnoozeTime.snoozeChoices(), id: \.title) { choice in
-                    Button(choice.title) { act { await $0.snooze($1, until: choice.date) } }
-                }
-            }
-            .disabled(selection.isEmpty || !store.canSnooze)
+            Menu("Snooze") { SnoozeChoices(store: store, ids: selection) }
+            .disabled(selection.isEmpty || !store.canSnooze(selection))
         }
     }
 }

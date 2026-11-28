@@ -36,6 +36,8 @@ final class Login: Identifiable {
     var quota: Quota?
     /// Wren's settings for its own account (default From, signatures), on servers that share them with apps.
     var preferences: Preferences?
+    /// Each account's messages waiting to go out (the Scheduled view, and its count), when the server has said.
+    var scheduled: [String: [Submission]] = [:]
     /// The admin panel for this sign-in, when its person is an admin or helpdesk staff. Its unlock lives only in memory.
     @ObservationIgnored let admin: AdminClient
     /// A mail-loading problem, cleared only after a successful reload or sync.
@@ -170,6 +172,8 @@ final class MailStore {
     private(set) var pendingSend: PendingSend?
     /// The Scheduled Messages sheet is open.
     var showingScheduled = false
+    /// Conversations waiting for a time from Snooze's Pick Date & Time….
+    var pickingSnooze: Set<String>?
 
     @ObservationIgnored var undoManager: UndoManager?
     /// For windows opened from outside a window: mailto: links and notifications. Set by the main window.
@@ -218,6 +222,11 @@ final class MailStore {
 
     func mailbox(_ ref: MailboxRef?) -> Mailbox? {
         guard let ref else { return nil }
+        if let view = MailView(id: ref.mailbox) {
+            // A view of one account's mail, for as long as that account is there.
+            guard let login = login(ref.login), login.accounts.contains(where: { $0.id == ref.account }) else { return nil }
+            return view.mailbox(scheduledThreads: login.scheduled[ref.account]?.conversationCount ?? 0)
+        }
         if ref == .allInboxes {
             let all = inboxes.compactMap { mailbox($0) }
             return Mailbox(
@@ -244,14 +253,50 @@ final class MailStore {
 
     var currentRole: String? { mailbox(selectedMailbox)?.role }
 
+    /// The view shown (Starred, Important, All Mail, Scheduled), when the list is one.
+    var selectedView: MailView? { selectedMailbox.flatMap { MailView(id: $0.mailbox) } }
+
+    /// A view is shown (not a search of all mail): its actions take whole conversations, as on the web.
+    private var wholeConversations: Bool { selectedView != nil && !searchingEverywhere }
+
+    /// Each row of the list has a place of its own: All Inboxes, a search of all mail, and views mix folders.
+    private var rowsHavePlaces: Bool { selectedMailbox == .allInboxes || searchingEverywhere || selectedView != nil }
+
+    /// An account's folders and views, in the sidebar's order (labels come after, on their own).
+    func sidebar(_ login: Login, account: Account) -> [Mailbox] {
+        MailView.sidebar(login.mailboxes[account.id] ?? [], scheduledThreads: login.scheduled[account.id]?.conversationCount ?? 0, canSend: account.canSend != false)
+    }
+
+    /// The account's folders by id, with their roles (labels have none).
+    private func roles(in place: MailboxRef) -> [String: String] {
+        let boxes = login(place.login)?.mailboxes[place.account] ?? []
+        return Dictionary(boxes.compactMap { box in box.role.map { (box.id, $0) } }, uniquingKeysWith: { a, _ in a })
+    }
+
+    /// Your addresses in the account, in lower case.
+    private func me(in place: MailboxRef) -> Set<String> {
+        guard let login = login(place.login) else { return [] }
+        var me = Set((login.identities[place.account] ?? []).map { $0.email.lowercased() })
+        if login.accounts.first(where: { $0.id == place.account })?.isPersonal == true { me.insert(login.username.lowercased()) }
+        return me
+    }
+
+    /// The folder a message is in, as its row's place in a list that mixes folders (a search of all mail, a view).
+    private func folderPlace(of email: Email, login: Login, account: String) -> MailboxRef {
+        let folders = (login.mailboxes[account] ?? []).filter { $0.role != nil }
+        let folder = folders.first { email.mailboxIds[$0.id] == true } ?? folders.first { $0.role == "inbox" }
+        return MailboxRef(login: login.id, account: account, mailbox: folder?.id ?? "")
+    }
+
     /// Each sign-in's own Inbox.
     var inboxes: [MailboxRef] {
         logins.compactMap { l in l.personal.flatMap { l.ref(role: "inbox", in: $0.id) } }
     }
 
-    /// Where a conversation in the list lives: the mailbox being shown, or in All Inboxes, its own Inbox.
+    /// Where a conversation in the list lives: the mailbox being shown, or in All Inboxes, its own Inbox (searching all
+    /// mail and in a view, the folder its row's message is in).
     func place(of threadId: String) -> MailboxRef? {
-        selectedMailbox == .allInboxes || searchingEverywhere ? rowPlaces[threadId] : selectedMailbox
+        rowsHavePlaces ? rowPlaces[threadId] : selectedMailbox
     }
 
     private func places(_ ids: Set<String>) -> [MailboxRef: Set<String>] {
@@ -476,7 +521,10 @@ final class MailStore {
         defer { reloads += 1 }
         for login in only ?? logins {
             do {
-                for account in login.accounts { login.mailboxes[account.id] = try await login.client.mailboxes(account: account.id) }
+                for account in login.accounts {
+                    login.mailboxes[account.id] = try await login.client.mailboxes(account: account.id)
+                    await loadScheduled(login, account: account.id)
+                }
                 if let personal = login.personal, personal.capabilities.contains(Capability.quota) { login.quota = try await login.client.quota(account: personal.id) }
                 guard self.login(login.id) === login else { continue }
                 login.cache.state = .init(accounts: login.accounts, mailboxes: login.mailboxes, identities: login.identities)
@@ -528,6 +576,7 @@ final class MailStore {
                 guard let old = login.states[account] else { throw JMAPError.method("cannotCalculateChanges", nil) }
                 let changes = try await login.client.emailChanges(account: account, since: old)
                 login.mailboxes[account] = try await login.client.mailboxes(account: account)
+                await loadScheduled(login, account: account)
                 guard self.login(login.id) === login else { return }
                 login.states[account] = changes.newState == old ? newState : changes.newState
                 guard !changes.isEmpty else { continue }
@@ -538,7 +587,8 @@ final class MailStore {
                 let fetched = try await login.client.emails(changes.created + changes.updated, account: account)
                 guard self.login(login.id) === login else { return }
                 if shown {
-                    if !changes.created.isEmpty || !changes.destroyed.isEmpty || searchingEverywhere {
+                    // A view gains and loses conversations as stars and Important change, too.
+                    if !changes.created.isEmpty || !changes.destroyed.isEmpty || searchingEverywhere || selectedView != nil {
                         listChanged = true
                     } else if !patchRows(fetched.filter { changes.updated.contains($0.id) }, login: login, account: account) {
                         listChanged = true
@@ -638,20 +688,17 @@ final class MailStore {
         var total = 0
         var loaded = false
         let everywhere = searchingEverywhere
+        let view = everywhere ? nil : MailView(id: ref.mailbox)
         if everywhere {
             // Every account of every sign-in; each row lives in the folder its message is in.
             for login in logins {
                 for account in login.accounts {
                     let boxes = login.mailboxes[account.id] ?? []
                     let skip = boxes.filter { ["trash", "junk"].contains($0.role ?? "") }.map(\.id)
-                    let folders = boxes.filter { $0.role != nil }
                     do {
                         let page = try await login.client.conversations(account: account.id, mailbox: nil, excluding: skip, search: search, unreadOnly: unreadOnly, limit: limit)
                         guard self.login(login.id) === login else { continue }
-                        for c in page.list {
-                            let folder = folders.first { c.email.mailboxIds[$0.id] == true } ?? folders.first { $0.role == "inbox" }
-                            rows.append((c, MailboxRef(login: login.id, account: account.id, mailbox: folder?.id ?? "")))
-                        }
+                        rows += page.list.map { ($0, folderPlace(of: $0.email, login: login, account: account.id)) }
                         total += page.total
                         loaded = true
                     } catch {
@@ -660,7 +707,20 @@ final class MailStore {
                 }
             }
         }
-        for place in everywhere ? [] : ref == .allInboxes ? inboxes : [ref] {
+        if let view, let login = login(ref.login) {
+            // A view of one account; as when searching all mail, each row lives in the folder its message is in.
+            do {
+                let page = try await viewPage(view, in: ref, login: login, unreadOnly: unreadOnly)
+                if self.login(login.id) === login {
+                    rows += page.list.map { ($0, folderPlace(of: $0.email, login: login, account: ref.account)) }
+                    total += page.total
+                    loaded = true
+                }
+            } catch {
+                login.problem = error.localizedDescription
+            }
+        }
+        for place in everywhere || view != nil ? [] : ref == .allInboxes ? inboxes : [ref] {
             guard let login = login(place.login) else { continue }
             do {
                 let page = try await login.client.conversations(account: place.account, mailbox: place.mailbox, search: search, unreadOnly: unreadOnly, limit: limit)
@@ -702,6 +762,26 @@ final class MailStore {
         conversations = rows.map(\.conversation)
         rowPlaces = Dictionary(rows.map { ($0.conversation.id, $0.place) }, uniquingKeysWith: { a, _ in a })
         self.total = total
+    }
+
+    /// A page of a view: its search (Starred, Important, All Mail), or for Scheduled the messages waiting to go out,
+    /// kept for its count and for Stop Sending and Edit. Scheduled shows them all, searched or not.
+    private func viewPage(_ view: MailView, in ref: MailboxRef, login: Login, unreadOnly: Bool) async throws -> (list: [Conversation], total: Int) {
+        guard let query = view.search else {
+            let found = try await login.client.scheduledConversations(account: ref.account)
+            login.scheduled[ref.account] = found.submissions
+            return (found.list, found.list.count)
+        }
+        let excluding = view.excluded(roles: roles(in: ref))
+        return try await login.client.conversations(account: ref.account, mailbox: nil, excluding: excluding, keyword: query.keyword, search: search, unreadOnly: unreadOnly, limit: limit)
+    }
+
+    /// Bring an account's messages waiting to go out up to date (Scheduled's count). They stay as they were when the
+    /// server can't say; accounts that can't send have none.
+    private func loadScheduled(_ login: Login, account: String) async {
+        guard login.accounts.first(where: { $0.id == account })?.canSend != false,
+              let list = try? await login.client.pendingSubmissions(account: account) else { return }
+        login.scheduled[account] = list
     }
 
     /// The next page. False when nothing more came (the server couldn't be reached), so the list offers to try again.
@@ -835,6 +915,14 @@ final class MailStore {
         return try await login.client.members(account: place.account, threadIds: Array(ids)).filter { $0.mailboxIds[place.mailbox] == true }
     }
 
+    /// Every message of these conversations but drafts: what an action on whole conversations may change (in a view,
+    /// and snoozing), as on the web. Which of them it does change is up to the action (see WholeConversation).
+    private func wholeTargets(_ ids: Set<String>, in place: MailboxRef) async throws -> [Email] {
+        guard let login = login(place.login) else { throw NotConnected() }
+        let all = try await login.client.members(account: place.account, threadIds: Array(ids))
+        return WholeConversation.messages(all, roles: roles(in: place))
+    }
+
     private func update(_ emails: [Email], in place: MailboxRef, _ patch: (Email) -> JSON) async throws {
         guard let login = login(place.login) else { throw NotConnected() }
         try await login.client.update(account: place.account, Dictionary(emails.map { ($0.id, patch($0)) }, uniquingKeysWith: { a, _ in a }))
@@ -876,12 +964,15 @@ final class MailStore {
     private func perform(_ change: QueuedChange) async throws -> [Email] {
         let place = change.place
         let ids = Set(change.threadIds)
-        let emails = try await targets(ids, in: place)
+        // Snoozing always takes the conversation's Inbox and Archive mail, wherever it's asked for, as on the web.
+        let whole = change.whole == true || change.kind == .snooze
+        var emails = try await (whole ? wholeTargets(ids, in: place) : targets(ids, in: place))
         let newest = Dictionary(grouping: emails, by: \.threadId).values.compactMap { $0.max { ($0.receivedAt ?? .distantPast) < ($1.receivedAt ?? .distantPast) } }
         switch change.kind {
         case .move:
-            guard let role = change.role, let target = mailbox(role: role, in: place), target.id != place.mailbox else { return [] }
+            guard let role = change.role, let target = mailbox(role: role, in: place), whole || target.id != place.mailbox else { return [] }
             let folders = folders(in: place)
+            if whole { emails = WholeConversation.moving(emails, to: role, roles: roles(in: place), me: me(in: place)) }
             try await update(emails, in: place) { Patch.move($0, to: target.id, folders: folders) }
         case .read:
             // Marking unread marks the newest message, as Mail does; marking read covers the whole conversation.
@@ -901,6 +992,7 @@ final class MailStore {
         case .snooze:
             guard let until = change.until, let snoozed = mailbox(role: "snoozed", in: place) else { return [] }
             let folders = folders(in: place)
+            emails = WholeConversation.snoozing(emails, roles: roles(in: place))
             try await update(emails, in: place) { Patch.snooze($0, until: until, snoozedMailbox: snoozed.id, folders: folders) }
         }
         return emails
@@ -957,6 +1049,8 @@ final class MailStore {
     func trash(_ ids: Set<String>, in place: MailboxRef? = nil) async {
         // From a conversation window, never from the Trash itself (it has no Delete Forever).
         if let place { return await move(ids, in: place, to: "trash", actionName: "Move to Trash") }
+        // Mail waiting to go out is stopped, not moved.
+        guard selectedView != .scheduled else { return }
         if currentRole == "trash" { confirmingDelete = ids } else { await move(ids, to: "trash", actionName: "Move to Trash") }
     }
 
@@ -970,14 +1064,18 @@ final class MailStore {
     }
 
     /// The folders conversations can be moved to from Move to: Inbox, Archive, Junk and Trash, less the one they're in.
-    /// Drafts and Sent keep their own (Trash only).
+    /// Drafts and Sent keep their own (Trash only); mail in Scheduled isn't moved, only stopped.
     var moveTargets: [String] {
-        guard let role = currentRole, !["drafts", "sent"].contains(role) else { return [] }
+        guard let role = currentRole, !["drafts", "sent", "scheduled"].contains(role) else { return [] }
         return ["inbox", "archive", "junk", "trash"].filter { $0 != role }
     }
 
     /// Whether Move to Inbox is the way back from here (Archive, Trash and Snoozed; Junk has Not Junk).
     var canMoveToInbox: Bool { ["archive", "trash", "snoozed"].contains(currentRole ?? "") }
+
+    /// Whether the menus offer Move to Inbox: the way back, and in Starred, Important and All Mail, where the
+    /// conversations' archived mail goes back to the Inbox.
+    var offersMoveToInbox: Bool { canMoveToInbox || (selectedView.map { $0 != .scheduled } ?? false) }
 
     static func folderName(_ role: String) -> String {
         switch role {
@@ -997,16 +1095,21 @@ final class MailStore {
 
     /// Conversations from where they're shown (or from `only`, for a notification) to the folder with this role.
     private func move(_ ids: Set<String>, in only: MailboxRef? = nil, to role: String, actionName: String) async {
+        // Mail waiting to go out is stopped, not moved.
+        if only == nil, selectedView == .scheduled { return }
+        // In a view each whole conversation moves, as on the web, and it stays in the view when it's archived or
+        // back in the Inbox (views leave out only Spam, Trash and, but for Starred, Drafts).
+        let whole = only == nil && wholeConversations
         var moves: [(place: MailboxRef, ids: Set<String>, target: String)] = []
         for (place, ids) in only.map({ [$0: ids] }) ?? places(ids) {
-            if let target = mailbox(role: role, in: place), target.id != place.mailbox { moves.append((place, ids, target.id)) }
+            if let target = mailbox(role: role, in: place), whole || target.id != place.mailbox { moves.append((place, ids, target.id)) }
         }
         guard !moves.isEmpty else { return }
-        removeFromList(Set(moves.flatMap { $0.ids }))
+        if !whole || !["archive", "inbox"].contains(role) { removeFromList(Set(moves.flatMap { $0.ids })) }
         var moved: [(emails: [Email], place: MailboxRef)] = []
         for move in moves {
             // Offline, it waits to be sent (and can't be undone, as nothing has happened yet).
-            if let emails = await apply(QueuedChange(.move, in: move.place, ids: move.ids, role: role)) { moved.append((emails, move.place)) }
+            if let emails = await apply(QueuedChange(.move, in: move.place, ids: move.ids, role: role, whole: whole)) { moved.append((emails, move.place)) }
         }
         if !moved.isEmpty {
             let done = moved
@@ -1052,8 +1155,9 @@ final class MailStore {
     func setRead(_ ids: Set<String>, _ read: Bool, in only: MailboxRef? = nil) async {
         updateRows(ids, "$seen", read, newestOnly: !read)
         let groups = only.map { [$0: ids] } ?? places(ids)
+        let whole = only == nil && wholeConversations
         for (place, ids) in groups {
-            await apply(QueuedChange(.read, in: place, ids: ids, on: read))
+            await apply(QueuedChange(.read, in: place, ids: ids, on: read, whole: whole))
         }
         await refresh(groups.keys)
     }
@@ -1081,7 +1185,7 @@ final class MailStore {
         updateRows(ids, "$flagged", star, newestOnly: star)
         let groups = places(ids)
         for (place, ids) in groups {
-            await apply(QueuedChange(.flag, in: place, ids: ids, on: star))
+            await apply(QueuedChange(.flag, in: place, ids: ids, on: star, whole: wholeConversations))
         }
         await refresh(groups.keys)
     }
@@ -1092,7 +1196,7 @@ final class MailStore {
         updateRows(ids, "$important", important)
         let groups = places(ids)
         for (place, ids) in groups {
-            await apply(QueuedChange(.important, in: place, ids: ids, on: important))
+            await apply(QueuedChange(.important, in: place, ids: ids, on: important, whole: wholeConversations))
         }
         await refresh(groups.keys)
     }
@@ -1109,16 +1213,21 @@ final class MailStore {
         return !rows.isEmpty && rows.allSatisfy { isImportant($0) }
     }
 
-    /// Snoozing is for the Inbox and Archive, in accounts whose server supports it.
-    var canSnooze: Bool {
-        guard currentRole == "inbox" || currentRole == "archive", let ref = selectedMailbox else { return false }
+    /// Snoozing is offered everywhere but Trash, Spam and Scheduled, as on the web, in accounts whose server supports
+    /// it, for conversations with mail in the Inbox or Archive: the server snoozes nothing else (not mail waiting to
+    /// go out, nor drafts).
+    func canSnooze(_ ids: Set<String>) -> Bool {
+        guard let ref = selectedMailbox, !["trash", "junk", "scheduled"].contains(currentRole ?? "") else { return false }
         let refs = ref == .allInboxes ? inboxes : [ref]
-        return !refs.isEmpty && refs.allSatisfy { r in login(r.login)?.accounts.first { $0.id == r.account }?.canSnooze == true }
+        guard !refs.isEmpty, refs.allSatisfy({ r in login(r.login)?.accounts.first { $0.id == r.account }?.canSnooze == true }) else { return false }
+        return conversations.contains { c in ids.contains(c.id) && (place(of: c.id).map { c.canSnooze(roles: roles(in: $0)) } ?? false) }
     }
 
     func snooze(_ ids: Set<String>, until: Date) async {
+        guard selectedView != .scheduled else { return }
         let groups = places(ids)
-        removeFromList(ids)
+        // It leaves the Inbox and Archive; Snoozed, Sent, Drafts, labels and views still show it.
+        if !searchingEverywhere, ["inbox", "archive"].contains(currentRole ?? "") { removeFromList(ids) }
         for (place, ids) in groups where mailbox(role: "snoozed", in: place) != nil {
             await apply(QueuedChange(.snooze, in: place, ids: ids, until: until))
         }
@@ -1135,7 +1244,7 @@ final class MailStore {
         // Labels belong to one account.
         let groups = places(ids).filter { labels(in: $0.key).contains(label) }
         for (place, ids) in groups {
-            await apply(QueuedChange(.label, in: place, ids: ids, on: on, label: label.id))
+            await apply(QueuedChange(.label, in: place, ids: ids, on: on, label: label.id, whole: wholeConversations))
         }
         await refresh(groups.keys)
     }
@@ -1191,9 +1300,10 @@ final class MailStore {
     /// Whether conversations from the list can be dropped on a sidebar mailbox: one in the same account, other than
     /// the one being shown (moving between accounts would mean copying mail, which Wren doesn't do).
     func canDrop(on ref: MailboxRef) -> Bool {
-        guard ref != .allInboxes, ref != selectedMailbox, let target = mailbox(ref) else { return false }
+        // A view isn't a mailbox, and mail waiting to go out is stopped, not moved.
+        guard ref != .allInboxes, ref != selectedMailbox, MailView(id: ref.mailbox) == nil, selectedView != .scheduled, let target = mailbox(ref) else { return false }
         if ["drafts", "sent", "snoozed"].contains(target.role ?? "") { return false }
-        let from = selectedMailbox == .allInboxes || searchingEverywhere ? Set(rowPlaces.values.map { "\($0.login) \($0.account)" }) : Set([selectedMailbox].compactMap { $0.map { "\($0.login) \($0.account)" } })
+        let from = rowsHavePlaces ? Set(rowPlaces.values.map { "\($0.login) \($0.account)" }) : Set([selectedMailbox].compactMap { $0.map { "\($0.login) \($0.account)" } })
         return from.contains("\(ref.login) \(ref.account)")
     }
 
@@ -1210,7 +1320,8 @@ final class MailStore {
 
     /// Mark everything in a mailbox as read.
     func markAllRead(in ref: MailboxRef) async {
-        let places = ref == .allInboxes ? inboxes : [ref]
+        // A view isn't a mailbox the server knows.
+        let places = (ref == .allInboxes ? inboxes : [ref]).filter { MailView(id: $0.mailbox) == nil }
         for place in places {
             do {
                 try await login(place.login)?.client.markAllRead(account: place.account, mailbox: place.mailbox)
@@ -1255,11 +1366,10 @@ final class MailStore {
             return RowLook(summary: c.summary(RowContext(mailbox: "", roles: [:], me: [])), role: currentRole)
         }
         let boxes = login.mailboxes[place.account] ?? []
-        let roles = Dictionary(boxes.compactMap { box in box.role.map { (box.id, $0) } }, uniquingKeysWith: { a, _ in a })
+        let roles = self.roles(in: place)
         let account = login.accounts.first { $0.id == place.account }
-        var me = Set((login.identities[place.account] ?? []).map { $0.email.lowercased() })
-        if account?.isPersonal == true { me.insert(login.username.lowercased()) }
-        let summary = c.summary(RowContext(mailbox: place.mailbox, roles: roles, me: me))
+        let view = wholeConversations ? selectedView : nil
+        let summary = c.summary(RowContext(mailbox: place.mailbox, roles: roles, me: me(in: place), view: view))
         var look = RowLook(summary: summary, role: roles[place.mailbox])
         // Labels in the sidebar's order; the row has room for three.
         look.labels = boxes.filter { $0.role == nil && summary.labels.contains($0.id) }.prefix(3).map(\.name)
@@ -1270,7 +1380,9 @@ final class MailStore {
         } else if selectedMailbox == .allInboxes {
             look.place = account.map { $0.isPersonal ? login.username : $0.name }
         }
-        if look.role == "snoozed" { look.wakes = c.email.snoozed?.until }
+        // When it comes back shows in Snoozed (and searching all mail), not in views, as on the web.
+        if look.role == "snoozed", view == nil { look.wakes = c.email.snoozed?.until }
+        if view == .scheduled { look.sends = submissions(of: [c.id]).compactMap { $0.submission.sendAt }.min() }
         return look
     }
 
@@ -1454,6 +1566,42 @@ final class MailStore {
             }
         }
         return out.sorted { ($0.submission.sendAt ?? .distantFuture) < ($1.submission.sendAt ?? .distantFuture) }
+    }
+
+    /// The messages waiting to go out in these conversations, in Scheduled.
+    func submissions(of ids: Set<String>) -> [(submission: Submission, login: String, account: String)] {
+        guard let ref = selectedMailbox, selectedView == .scheduled, let login = login(ref.login) else { return [] }
+        let rows = Set(conversations.filter { ids.contains($0.id) }.map(\.email.id))
+        return (login.scheduled[ref.account] ?? [])
+            .filter { s in s.threadId.map { ids.contains($0) } ?? rows.contains(s.emailId) }
+            .map { ($0, login.id, ref.account) }
+    }
+
+    /// Scheduled's Stop Sending: these conversations' messages don't go out, and go back to Drafts. With `edit`, the
+    /// one that would go first opens to change and send again (the others stay scheduled).
+    func stopSending(_ ids: Set<String>, edit: Bool = false) async {
+        let waiting = submissions(of: ids)
+        let stopping = edit ? Array(waiting.prefix(1)) : waiting
+        guard !stopping.isEmpty else { return }
+        if !edit { removeFromList(ids) }
+        for item in stopping {
+            do {
+                try await cancelScheduled(item.submission, login: item.login, account: item.account, edit: edit)
+            } catch JMAPError.notSaved("cannotUnsend", _) {
+                alert = "That message has already been sent."
+            } catch {
+                alert = "The message couldn’t be stopped: \(error.localizedDescription)"
+            }
+        }
+    }
+
+    /// Mailbox › Scheduled Messages: the Scheduled view of the account being shown, or the first sign-in's own.
+    func showScheduled() {
+        if let ref = selectedMailbox, ref != .allInboxes, login(ref.login)?.accounts.first(where: { $0.id == ref.account })?.canSend != false {
+            selectedMailbox = MailboxRef(login: ref.login, account: ref.account, mailbox: MailView.scheduled.id)
+        } else if let login = logins.first, let personal = login.personal {
+            selectedMailbox = MailboxRef(login: login.id, account: personal.id, mailbox: MailView.scheduled.id)
+        }
     }
 
     /// Stop a scheduled message; it goes back to Drafts. With `edit`, it opens to change and send again.

@@ -36,6 +36,7 @@ struct MainView: View {
             Text("Its mail stays where it is; only the label comes off.")
         }
         .sheet(isPresented: $store.showingScheduled) { ScheduledView() }
+        .modifier(SnoozePicker())
         .alert("Something went wrong", isPresented: Binding(get: { store.alert != nil }, set: { if !$0 { store.alert = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -84,7 +85,8 @@ struct Sidebar: View {
                     // Your own mail is "Mailboxes" with one sign-in, and the address with several; shared mailboxes go by their name.
                     let title = account.isPersonal ? (several ? login.username : "Mailboxes") : account.name
                     Section(title) {
-                        ForEach(boxes.filter { $0.role != nil }) { box in
+                        // The folders with the web's views among them (Starred, Important, All Mail, Scheduled).
+                        ForEach(store.sidebar(login, account: account)) { box in
                             let ref = MailboxRef(login: login.id, account: account.id, mailbox: box.id)
                             MailboxRow(mailbox: box).tag(ref)
                                 .contextMenu { MailboxActions(ref: ref) }
@@ -311,15 +313,20 @@ struct MailboxRow: View {
     let mailbox: Mailbox
 
     var body: some View {
-        // The web's counts: unread conversations, all of them in Snoozed, the messages in Drafts (see sidebarCount).
-        Label(mailbox.name, systemImage: icon)
+        // The web's counts: unread conversations, all of them in Snoozed and Scheduled, the messages in Drafts (see sidebarCount).
+        Label(mailbox.name, systemImage: Self.icon(for: mailbox))
             .badge(Mailbox.countText(mailbox.sidebarCount).map { Text($0) })
     }
 
-    private var icon: String {
+    /// A mailbox's or view's symbol, in the sidebar and when its list is empty.
+    static func icon(for mailbox: Mailbox) -> String {
         if mailbox.id == MailboxRef.allInboxes.mailbox { return "tray.2" }
         return switch mailbox.role {
         case "inbox": "tray"
+        case "flagged": "star"
+        case "important": "flag"
+        case "all": "tray.full"
+        case "scheduled": "clock"
         case "archive": "archivebox"
         case "drafts": "doc"
         case "sent": "paperplane"
