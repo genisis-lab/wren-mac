@@ -17,6 +17,8 @@ struct ComposeView: View {
     @State private var uploading = 0
     @State private var error: String?
     @State private var picking = false
+    /// What the file panel is for: pictures to put in the text (Insert Picture…), or files to attach.
+    @State private var picturesOnly = false
     @State private var scheduling = false
     @State private var sendAt = Date.now.addingTimeInterval(3600)
     /// Sent or deleted: nothing to save on close.
@@ -101,11 +103,7 @@ struct ComposeView: View {
             Divider()
             FormatBar(state: format, editor: editor)
                 .disabled(usesPGP)
-            RichEditor(
-                html: draft.html ?? Draft.html(fromText: draft.body), startFocused: !draft.to.isEmpty, controller: editor, state: $format,
-                onChange: { draft.setHTML($0) }, onFiles: { attach(.success($0)) }
-            )
-            .id(editorVersion)
+            messageText
             if !draft.files.isEmpty || uploading > 0 {
                 Divider()
                 files
@@ -159,14 +157,16 @@ struct ComposeView: View {
             }
             ToolbarItemGroup(placement: .primaryAction) {
                 if store.hasWren(draft) { wrenOptions }
-                Button { picking = true } label: { Label("Attach", systemImage: "paperclip") }
+                Button { openFilePanel(pictures: false) } label: { Label("Attach", systemImage: "paperclip") }
                     .help("Attach Files (⇧⌘A)")
                     .keyboardShortcut("a", modifiers: [.command, .shift])
+                Button { openFilePanel(pictures: true) } label: { Label("Insert Picture", systemImage: "photo") }
+                    .help("Insert Picture")
                 Button { discard() } label: { Label("Delete Draft", systemImage: "trash") }
                     .help("Delete Draft")
             }
         }
-        .fileImporter(isPresented: $picking, allowedContentTypes: [.item], allowsMultipleSelection: true) { attach($0) }
+        .fileImporter(isPresented: $picking, allowedContentTypes: pickable, allowsMultipleSelection: true) { picked($0) }
         .sheet(isPresented: $scheduling) {
             ScheduleSheet(date: $sendAt) { send(at: sendAt) }
         }
@@ -190,7 +190,7 @@ struct ComposeView: View {
         }
         .confirmationDialog(checking?.title ?? "", isPresented: Binding(get: { checking != nil }, set: { if !$0 { checking = nil } }), titleVisibility: .visible, presenting: checking) { check in
             Button(check.attachment ? "Send Without Attachment" : "Send Without Subject") { send(at: check.date, checked: true) }
-            if check.attachment { Button("Attach Files…") { picking = true } }
+            if check.attachment { Button("Attach Files…") { openFilePanel(pictures: false) } }
             Button("Cancel", role: .cancel) {}
         } message: { check in
             Text(check.message)
@@ -274,13 +274,18 @@ struct ComposeView: View {
         }
         if draft.encrypt == true {
             if missingKeys.isEmpty {
-                note("Encrypted for everyone you’re writing to\(draft.sign == true ? " and signed" : ""), as plain text.", "lock.fill")
+                note("Encrypted for everyone you’re writing to\(draft.sign == true ? " and signed" : ""), as plain text\(picturesNote).", "lock.fill")
             } else {
                 note("There’s no PGP key for \(missingKeys.joined(separator: ", ")). Remove them or turn off Encrypt.", "lock.trianglebadge.exclamationmark", .red)
             }
         } else if draft.sign == true {
-            note("Signed with your PGP key, as plain text.", "signature")
+            note("Signed with your PGP key, as plain text\(picturesNote).", "signature")
         }
+    }
+
+    /// PGP mail is plain text, so pictures in the text go along as attachments (as from the web app).
+    private var picturesNote: String {
+        draft.picturesInText.isEmpty ? "" : ", with its pictures attached"
     }
 
     private func note(_ text: String, _ symbol: String, _ color: Color = .secondary) -> some View {
@@ -442,6 +447,81 @@ struct ComposeView: View {
         }
     }
 
+    /// The text, showing the draft's pictures, and Edit → Insert Picture… for this window.
+    private var messageText: some View {
+        RichEditor(
+            html: draft.html ?? Draft.html(fromText: draft.body), startFocused: !draft.to.isEmpty, controller: editor, state: $format,
+            onChange: { draft.setHTML($0) }, onFiles: { add($0) }, onPicture: { addPicture($0, type: $1, name: Self.pastedName($1)) },
+            pictures: draft.pictures ?? [], picture: { [store, draft] in try await store.download($0, for: draft) }
+        )
+        .id(editorVersion)
+        .focusedSceneValue(\.insertPicture, pictureCommand)
+    }
+
+    private var pictureCommand: InsertPicture? {
+        busy ? nil : InsertPicture { openFilePanel(pictures: true) }
+    }
+
+    private var pickable: [UTType] { picturesOnly ? [.image] : [.item] }
+
+    /// Opens the file panel: pictures go in the text where you were typing, other files are attached.
+    private func openFilePanel(pictures: Bool) {
+        if pictures { editor.saveSelection() }
+        picturesOnly = pictures
+        picking = true
+    }
+
+    private func picked(_ result: Result<[URL], Error>) {
+        guard picturesOnly else { return attach(result) }
+        if case .success(let urls) = result { add(urls) }
+    }
+
+    /// Files dropped or pasted on the text, and pictures from Insert Picture…: pictures go in the text, as on the web,
+    /// and other files are attached. PGP mail goes as plain text, so with Encrypt or Sign on pictures are attached too.
+    private func add(_ urls: [URL]) {
+        let pictures = usesPGP ? [] : urls.filter(RichEditor.isPicture)
+        attach(.success(urls.filter { !pictures.contains($0) }))
+        for url in pictures {
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            do {
+                let type = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+                addPicture(try Data(contentsOf: url), type: type, name: url.lastPathComponent)
+            } catch {
+                self.error = "\(url.lastPathComponent): \(error.localizedDescription)"
+            }
+        }
+    }
+
+    /// A picture into the text where you were typing: shown straight away from this Mac, and uploaded to go with the
+    /// message as an inline part, found by its Content-ID. With Encrypt or Sign on, it's attached instead.
+    private func addPicture(_ data: Data, type: String, name: String) {
+        let cid = usesPGP ? nil : Draft.File.newPictureID()
+        if let cid { editor.insertPicture(data, type: type, cid: cid, name: name) }
+        uploading += 1
+        let target = draft
+        Task {
+            do {
+                var file = try await store.upload(data, name: name, type: type, for: target)
+                if let cid {
+                    file.cid = cid
+                    draft.pictures = (draft.pictures ?? []) + [file]
+                } else {
+                    draft.files.append(file)
+                }
+            } catch {
+                if let cid { editor.removePicture(cid) }
+                self.error = "\(name): \(error.localizedDescription)"
+            }
+            uploading -= 1
+        }
+    }
+
+    /// A pasted picture's name, as it's attached or shown when the picture can't be.
+    private static func pastedName(_ type: String) -> String {
+        "Pasted Picture." + (UTType(mimeType: type)?.preferredFilenameExtension ?? "png")
+    }
+
     private func attach(_ result: Result<[URL], Error>) {
         guard case .success(let urls) = result else { return }
         let target = draft
@@ -522,6 +602,7 @@ struct ComposeView: View {
 
     private static func isBlank(_ d: Draft) -> Bool {
         [d.to, d.cc, d.bcc, d.subject, d.body].allSatisfy { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } && d.files.isEmpty
+            && d.picturesInText.isEmpty
     }
 
     /// Changes so far into Drafts, replacing the last copy. Not with Encrypt or Sign on: sealing can ask for the
@@ -560,6 +641,25 @@ struct ComposeView: View {
                 store.alert = "Your draft couldn’t be saved: \(error.localizedDescription)"
             }
         }
+    }
+}
+
+/// Edit → Insert Picture…, for the message window in front.
+struct InsertPicture {
+    let run: () -> Void
+}
+
+extension FocusedValues {
+    @Entry var insertPicture: InsertPicture?
+}
+
+/// Edit → Insert Picture…: pictures from a file panel, into the text of the message in front.
+struct InsertPictureCommand: View {
+    @FocusedValue(\.insertPicture) private var insertPicture
+
+    var body: some View {
+        Button("Insert Picture…") { insertPicture?.run() }
+            .disabled(insertPicture == nil)
     }
 }
 

@@ -1451,13 +1451,24 @@ final class MailStore {
     }
 
     func upload(_ url: URL, for draft: Draft) async throws -> Draft.File {
-        guard let login = login(of: draft) else { throw NotConnected() }
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         let data = try Data(contentsOf: url)
         let type = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+        return try await upload(data, name: url.lastPathComponent, type: type, for: draft)
+    }
+
+    /// A file for a draft from what's in memory (a pasted picture, say).
+    func upload(_ data: Data, name: String, type: String, for draft: Draft) async throws -> Draft.File {
+        guard let login = login(of: draft) else { throw NotConnected() }
         let blob = try await login.client.upload(data, type: type, account: draft.accountId)
-        return Draft.File(blobId: blob.blobId, name: url.lastPathComponent, type: blob.type, size: blob.size)
+        return Draft.File(blobId: blob.blobId, name: name, type: blob.type, size: blob.size)
+    }
+
+    /// A picture in a draft's text, for the editor to show: from the draft's own account, as the reader gets them.
+    func download(_ file: Draft.File, for draft: Draft) async throws -> Data {
+        guard let login = login(of: draft) else { throw NotConnected() }
+        return try await login.client.download(BodyPart(blobId: file.blobId, size: file.size, name: file.name, type: file.type), account: draft.accountId)
     }
 
     /// A message from a mailto: link (another app, or a link in a message), once Wren is ready to write one.

@@ -348,6 +348,7 @@ extension MailStore {
 
     /// The draft as it's saved and sent with Encrypt or Sign on: only ever the PGP text, never the plain one.
     /// Encrypted for every recipient and you (so Sent stays readable), with each file as name.pgp; just you, for a draft.
+    /// Pictures in the text are attached, as the web app sends them: PGP mail has no HTML to show them in.
     /// Throws, saying who, when someone has no key; nil when the passphrase prompt was cancelled.
     func sealed(_ draft: Draft, forSending: Bool) async throws -> Draft? {
         let encrypt = draft.encrypt == true
@@ -358,6 +359,7 @@ extension MailStore {
         guard let own = await pgp.key(login) else { throw PGP.Failure("Restore your PGP key in Settings → Encryption first, or turn off Encrypt and Sign.") }
         if sign, !(await pgp.unlockAsking(login)) { return nil }
         var out = draft
+        out.attachPictures()
         out.html = nil
         guard encrypt else {
             out.body = try await pgp.sign(draft.body, as: login.id)
@@ -381,8 +383,9 @@ extension MailStore {
         // shortcut: files are encrypted when the message is sent, not as they're added (the web app does both); a
         // draft closed with Encrypt on keeps its files as they were uploaded. Encrypt them on upload if that matters.
         if forSending {
+            let files = out.files
             out.files = []
-            for file in draft.files {
+            for file in files {
                 let data = try await login.client.download(BodyPart(blobId: file.blobId, size: file.size, name: file.name, type: file.type), account: draft.accountId)
                 let sealedFile = try await pgp.encryptFile(data, name: file.name, to: keys, signingAs: sign ? login.id : nil)
                 let blob = try await login.client.upload(sealedFile, type: "application/octet-stream", account: draft.accountId)
