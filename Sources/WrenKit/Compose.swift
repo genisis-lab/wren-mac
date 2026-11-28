@@ -494,6 +494,17 @@ public struct SnoozeTime: Sendable {
         ]
     }
 
+    /// The soonest "Pick Date & Time…" snoozes until: a minute from now.
+    public static func earliestPick(now: Date = .now) -> Date { now.addingTimeInterval(60) }
+
+    /// Where "Pick Date & Time…" starts: tomorrow at 8 AM, as Tomorrow in the menu.
+    public static func pickStart(now: Date = .now, calendar: Calendar = .current) -> Date {
+        at(8, daysAhead: 1, from: now, calendar: calendar)
+    }
+
+    /// Whether a picked time can be snoozed until: at least a minute ahead.
+    public static func canPick(_ date: Date, now: Date = .now) -> Bool { date >= earliestPick(now: now) }
+
     private static func at(_ hour: Int, daysAhead: Int, from now: Date, calendar: Calendar) -> Date {
         let day = calendar.date(byAdding: .day, value: daysAhead, to: calendar.startOfDay(for: now))!
         return calendar.date(bySettingHour: hour, minute: 0, second: 0, of: day)!

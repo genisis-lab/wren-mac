@@ -6,8 +6,11 @@ It signs in with an app password and talks to your Wren server over JMAP
 mail apps have to be turned on in Wren (Admin → Settings & policies → Security).
 
 - Several Wren accounts (Settings → Accounts), with All Inboxes at the top of the sidebar
-- Mailboxes, labels and shared mailboxes in the sidebar, counted as on the web (conversations with unread
-  mail; every conversation in Snoozed, every message in Drafts), with a Dock badge of unread conversations
+- Mailboxes, labels and shared mailboxes in the sidebar, with the web's views among each account's folders
+  in the web's order: Inbox, Starred, Snoozed, Important, Sent, Scheduled, Drafts, All Mail, then Archive,
+  Spam and Trash. Counted as on the web (conversations with unread mail; every conversation in Snoozed and
+  Scheduled, every message in Drafts), with a Dock badge of unread conversations. In Starred, Important
+  and All Mail an action takes the whole conversation, as on the web, and archived mail stays in the view
 - Opens with your mail showing, and shows what you've looked at when you're offline: the last list
   of each mailbox and the 150 conversations you opened most recently are kept on your Mac. What you
   move, read, star, mark as important, label or snooze offline is sent when Wren can be reached again
@@ -26,7 +29,8 @@ mail apps have to be turned on in Wren (Admin → Settings & policies → Securi
   Background or Original Colours switches a message; wide newsletters shrink to fit, or scroll sideways
 - Archive, Trash, Junk, Move to Inbox (and Move to), stars (⇧⌘L), Important, read/unread, labels and
   snooze, from the toolbar, the Message menu, swipes, right-click and VoiceOver's actions; moves can be
-  undone with ⌘Z. Drag conversations onto a mailbox or label in the sidebar
+  undone with ⌘Z. Drag conversations onto a mailbox or label in the sidebar. Snooze works everywhere but
+  Trash, Spam and Scheduled, as on the web, until one of the web's times or one you pick (Pick Date & Time…)
 - Right-click a mailbox to mark everything in it as read, or to empty the Trash or Junk; make, rename
   and delete labels there too
 - Compose in its own window: reply, reply all, forward (with attachments), attach files (or drop
@@ -34,7 +38,8 @@ mail apps have to be turned on in Wren (Admin → Settings & policies → Securi
   later. Drafts are saved every 30 seconds while you write, and when the window closes. Your signature
   from Wren keeps its formatting and changes with the From address
 - Undo Send: a sent message waits a few seconds (Settings → General) so ⌘Z or the Undo bar can stop it.
-  Mailbox → Scheduled Messages… shows everything waiting to go out, to stop or change
+  Scheduled in the sidebar (or Mailbox → Scheduled Messages) shows everything waiting to go out; right-click
+  to Stop Sending or Edit
 - A reminder before sending without a subject, or without an attachment you mention
 - Formatting as you write, as on the web: headings, bold, italic, underline (⌘B, ⌘I, ⌘U), strikethrough,
   links (⌘K), bulleted and numbered lists, quotes, code and Remove Formatting. It's sent as HTML with a

@@ -17,9 +17,12 @@ struct QueuedChange: Codable, Equatable, Identifiable {
     var on: Bool?
     var label: String?
     var until: Date?
+    /// Made in a view (Starred, Important, All Mail): it changes each whole conversation, as the web does (see
+    /// WholeConversation), not just the messages in `place`. Optional, so changes saved before it still load.
+    var whole: Bool?
     var made = Date.now
 
-    init(_ kind: Kind, in place: MailboxRef, ids: Set<String>, role: String? = nil, on: Bool? = nil, label: String? = nil, until: Date? = nil) {
+    init(_ kind: Kind, in place: MailboxRef, ids: Set<String>, role: String? = nil, on: Bool? = nil, label: String? = nil, until: Date? = nil, whole: Bool = false) {
         self.kind = kind
         self.place = place
         threadIds = ids.sorted()
@@ -27,6 +30,7 @@ struct QueuedChange: Codable, Equatable, Identifiable {
         self.on = on
         self.label = label
         self.until = until
+        self.whole = whole ? true : nil
     }
 
     private static var file: URL {

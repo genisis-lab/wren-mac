@@ -45,14 +45,14 @@ struct ReaderPane: View {
             } else {
                 Button { act { await $0.archive($1) } } label: { Label("Archive", systemImage: "archivebox") }
                     .help("Archive")
-                    .disabled(none || ["drafts", "sent"].contains(role))
+                    .disabled(none || ["drafts", "sent", "scheduled"].contains(role))
             }
             Button { act { await $0.trash($1) } } label: { Label(role == "trash" ? "Delete Forever" : "Trash", systemImage: "trash") }
                 .help(role == "trash" ? "Delete Forever" : "Move to Trash")
-                .disabled(none)
+                .disabled(none || role == "scheduled")
             Button { act { await $0.junk($1) } } label: { Label(role == "junk" ? "Not Junk" : "Junk", systemImage: role == "junk" ? "tray.and.arrow.up" : "xmark.bin") }
                 .help(role == "junk" ? "Not Junk" : "Move to Junk")
-                .disabled(none || ["drafts", "sent"].contains(role))
+                .disabled(none || ["drafts", "sent", "scheduled"].contains(role))
         }
         ToolbarItemGroup {
             Button { compose(store.replyDraft(all: false)) } label: { Label("Reply", systemImage: "arrowshape.turn.up.left") }
@@ -77,14 +77,12 @@ struct ReaderPane: View {
             .help(important ? "Mark as Not Important" : "Mark as Important")
             .disabled(none)
             Menu {
-                ForEach(SnoozeTime.snoozeChoices(), id: \.title) { choice in
-                    Button(choice.title) { act { await $0.snooze($1, until: choice.date) } }
-                }
+                SnoozeChoices(store: store, ids: store.selectedThreads)
             } label: {
                 Label("Snooze", systemImage: "moon.zzz")
             }
             .help("Snooze")
-            .disabled(none || !store.canSnooze)
+            .disabled(none || !store.canSnooze(store.selectedThreads))
         }
     }
 }
