@@ -45,15 +45,16 @@ public enum ServerAddress {
     }
 }
 
-/// The responses to one JMAP request, by call position. Throws on the first method error.
+/// The responses to one JMAP request, by call position. Throws on the first method error, except in the calls
+/// (by id) that may fail on their own.
 public struct Responses: Sendable {
     public let items: [(name: String, arguments: JSON, id: String)]
 
-    init(_ body: JSON) throws {
+    init(_ body: JSON, allowingErrorsIn mayFail: Set<String> = []) throws {
         guard let list = body["methodResponses"]?.array else { throw JMAPError.badResponse }
         items = try list.map { item in
             guard let a = item.array, a.count == 3, let name = a[0].string, let id = a[2].string else { throw JMAPError.badResponse }
-            if name == "error" { throw JMAPError.method(a[1]["type"]?.string ?? "serverFail", a[1]["description"]?.string) }
+            if name == "error", !mayFail.contains(id) { throw JMAPError.method(a[1]["type"]?.string ?? "serverFail", a[1]["description"]?.string) }
             return (name, a[1], id)
         }
     }
@@ -61,6 +62,11 @@ public struct Responses: Sendable {
     /// The arguments of the response to call `index` (the first, when a call answers more than once).
     public subscript(index: Int) -> JSON {
         items.first { $0.id == String(index) }?.arguments ?? .null
+    }
+
+    /// Whether call `index` failed (only a call that may fail gets this far).
+    public func failed(_ index: Int) -> Bool {
+        items.first { $0.id == String(index) }?.name == "error"
     }
 }
 
@@ -195,8 +201,9 @@ public actor JMAPClient {
         return name.isEmpty || name == "." || name == ".." ? nil : name
     }
 
-    /// Make method calls in one request. Call `i` has the id "i", for result references.
-    public func call(_ calls: [(String, JSON)]) async throws -> Responses {
+    /// Make method calls in one request. Call `i` has the id "i", for result references. A method error throws,
+    /// except in the calls listed in `mayFail` (see `Responses.failed`); the server still makes the calls after one.
+    public func call(_ calls: [(String, JSON)], mayFail: Set<Int> = []) async throws -> Responses {
         let session = try await currentSession()
         // The optional ones only when the server has them: naming one it doesn't know fails the whole request.
         let using = [Capability.core, Capability.mail, Capability.submission]
@@ -210,7 +217,7 @@ public actor JMAPClient {
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONEncoder().encode(body)
-        return try await Responses(JSONDecoder().decode(JSON.self, from: send(request)))
+        return try await Responses(JSONDecoder().decode(JSON.self, from: send(request)), allowingErrorsIn: Set(mayFail.map(String.init)))
     }
 
     public func upload(_ data: Data, type: String, account: String) async throws -> UploadedBlob {

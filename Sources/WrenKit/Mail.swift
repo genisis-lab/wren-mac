@@ -2,6 +2,11 @@ import Foundation
 
 /// What the message list shows of each conversation.
 let listProperties: JSON = ["threadId", "mailboxIds", "keywords", "from", "to", "subject", "receivedAt", "preview", "hasAttachment"]
+/// What the list needs of the other messages in each conversation: who wrote them, when, where they are, and whether
+/// they're read.
+let memberProperties: JSON = ["threadId", "mailboxIds", "keywords", "from", "receivedAt"]
+/// The most ids a /get call asks for (RFC 8620's maxObjectsInGet; Wren's is 500).
+let idsPerGet = 500
 /// What the reader needs of each message (and the invitation in it, from a server with Wren's extension).
 let fullProperties = [
     "threadId", "mailboxIds", "keywords", "from", "to", "cc", "bcc", "replyTo", "subject", "receivedAt", "preview", "hasAttachment",
@@ -10,7 +15,7 @@ let fullProperties = [
 
 extension JMAPClient {
     public func mailboxes(account: String) async throws -> [Mailbox] {
-        let r = try await call([("Mailbox/get", ["accountId": .string(account), "properties": ["name", "role", "sortOrder", "totalEmails", "unreadEmails"]])])
+        let r = try await call([("Mailbox/get", ["accountId": .string(account), "properties": ["name", "role", "sortOrder", "totalEmails", "unreadEmails", "totalThreads", "unreadThreads"]])])
         return try (r[0]["list"] ?? []).decode([Mailbox].self).sorted { ($0.sortOrder, $0.name) < ($1.sortOrder, $1.name) }
     }
 
@@ -48,29 +53,47 @@ extension JMAPClient {
         let words = search.trimmingCharacters(in: .whitespacesAndNewlines)
         if !words.isEmpty { filter["text"] = .string(words) }
         let a = JSON.string(account)
+        // When snoozed mail comes back, from a server with the snooze extension (naming a property a server
+        // doesn't know fails the request).
+        let snooze = try await currentSession().capabilities[Capability.snooze] != nil
+        let properties = (listProperties.array ?? []) + (snooze ? ["snoozed"] : [])
         var calls: [(String, JSON)] = [
             ("Email/query", [
                 "accountId": a, "filter": .object(filter), "sort": [["property": "receivedAt", "isAscending": false]],
                 "collapseThreads": true, "limit": .number(Double(limit)), "calculateTotal": true,
             ]),
-            ("Email/get", ["accountId": a, "#ids": ["resultOf": "0", "name": "Email/query", "path": "/ids"], "properties": listProperties]),
+            ("Email/get", ["accountId": a, "#ids": ["resultOf": "0", "name": "Email/query", "path": "/ids"], "properties": .array(properties)]),
             ("Thread/get", ["accountId": a, "#ids": ["resultOf": "1", "name": "Email/get", "path": "/list/*/threadId"]]),
+            // Every message of those conversations, for who the rows name. More than one /get takes fails on its
+            // own (the calls after it still run), and is asked for again in parts.
+            ("Email/get", ["accountId": a, "#ids": ["resultOf": "2", "name": "Thread/get", "path": "/list/*/emailIds"], "properties": memberProperties]),
         ]
         // A search also asks where each message matched, to mark the words in the list.
         if !words.isEmpty {
             calls.append(("SearchSnippet/get", ["accountId": a, "filter": .object(filter), "#emailIds": ["resultOf": "0", "name": "Email/query", "path": "/ids"]]))
         }
-        let r = try await call(calls)
+        let r = try await call(calls, mayFail: [3])
         let emails = try (r[1]["list"] ?? []).decode([Email].self)
         var counts: [String: Int] = [:]
+        var memberIds: [String] = []
         for t in r[2]["list"]?.array ?? [] {
             if let id = t["id"]?.string { counts[id] = t["emailIds"]?.array?.count }
+            memberIds += (t["emailIds"]?.array ?? []).compactMap(\.string)
         }
+        // Without them (when even the parts fail) each row names just its newest message's sender.
+        var members: [Email]?
+        if r.failed(3) {
+            members = try? await self.emails(memberIds, account: account, properties: memberProperties)
+        } else if let list = r[3]["list"] {
+            members = try? list.decode([Email].self)
+        }
+        let byThread = Dictionary(grouping: members ?? [], by: \.threadId)
         var snippets: [String: SearchSnippet] = [:]
-        for s in r[3]["list"]?.array ?? [] {
+        for s in r[4]["list"]?.array ?? [] {
             if let id = s["emailId"]?.string { snippets[id] = SearchSnippet(subject: s["subject"]?.string, preview: s["preview"]?.string) }
         }
-        return (emails.map { Conversation(email: $0, count: counts[$0.threadId] ?? 1, snippet: snippets[$0.id]) }, r[0]["total"]?.int ?? emails.count)
+        let list = emails.map { Conversation(email: $0, count: counts[$0.threadId] ?? 1, snippet: snippets[$0.id], members: byThread[$0.threadId]) }
+        return (list, r[0]["total"]?.int ?? emails.count)
     }
 
     /// What changed in an account's mail since a state (Email/changes, RFC 8620 5.2), following `hasMoreChanges` to
@@ -94,9 +117,18 @@ extension JMAPClient {
 
     /// Some messages as the list shows them (no bodies).
     public func emails(_ ids: [String], account: String) async throws -> [Email] {
-        guard !ids.isEmpty else { return [] }
-        let r = try await call([("Email/get", ["accountId": .string(account), "ids": .array(ids.map(JSON.string)), "properties": listProperties])])
-        return try (r[0]["list"] ?? []).decode([Email].self)
+        try await emails(ids, account: account, properties: listProperties)
+    }
+
+    /// Some messages with just these properties, asked for in parts of as many as one /get takes.
+    func emails(_ ids: [String], account: String, properties: JSON) async throws -> [Email] {
+        var out: [Email] = []
+        for start in stride(from: 0, to: ids.count, by: idsPerGet) {
+            let part = ids[start..<min(start + idsPerGet, ids.count)]
+            let r = try await call([("Email/get", ["accountId": .string(account), "ids": .array(part.map(JSON.string)), "properties": properties])])
+            out += try (r[0]["list"] ?? []).decode([Email].self)
+        }
+        return out
     }
 
     /// Every message of a conversation, oldest first, with bodies.

@@ -234,10 +234,13 @@ final class WrenKitTests: XCTestCase {
             let body = try JSONDecoder().decode(JSON.self, from: Mock.body(of: request))
             XCTAssertEqual(body["using"], [.string(Capability.core), .string(Capability.mail), .string(Capability.submission), .string(Capability.snooze)])
             let calls = body["methodCalls"]?.array ?? []
-            XCTAssertEqual(calls.map { $0.array?[0] }, ["Email/query", "Email/get", "Thread/get", "SearchSnippet/get"])
+            XCTAssertEqual(calls.map { $0.array?[0] }, ["Email/query", "Email/get", "Thread/get", "Email/get", "SearchSnippet/get"])
             XCTAssertEqual(calls[0].array?[1]["filter"], ["inMailbox": "inbox", "text": "lunch"])
+            XCTAssertEqual(calls[1].array?[1]["properties"]?.array?.last, "snoozed")
             XCTAssertEqual(calls[2].array?[1]["#ids"]?["path"], "/list/*/threadId")
-            XCTAssertEqual(calls[3].array?[1]["#emailIds"]?["path"], "/ids")
+            XCTAssertEqual(calls[3].array?[1]["#ids"]?["path"], "/list/*/emailIds")
+            XCTAssertEqual(calls[3].array?[1]["properties"], ["threadId", "mailboxIds", "keywords", "from", "receivedAt"])
+            XCTAssertEqual(calls[4].array?[1]["#emailIds"]?["path"], "/ids")
             return ["methodResponses": [
                 ["Email/query", ["ids": ["M1"], "total": 7], "0"],
                 ["Email/get", ["list": [[
@@ -245,7 +248,11 @@ final class WrenKitTests: XCTestCase {
                     "from": [["name": nil, "email": "grace@example.com"]], "subject": "Lunch", "receivedAt": "2026-10-26T09:30:00Z",
                 ]]], "1"],
                 ["Thread/get", ["list": [["id": "T1", "emailIds": ["M0", "M1"]]]], "2"],
-                ["SearchSnippet/get", ["list": [["emailId": "M1", "subject": "<mark>Lunch</mark>", "preview": nil]]], "3"],
+                ["Email/get", ["list": [
+                    ["id": "M0", "threadId": "T1", "mailboxIds": ["sent": true], "keywords": ["$seen": true], "from": [["name": "Ada", "email": "ada@wren.test"]], "receivedAt": "2026-10-26T09:00:00Z"],
+                    ["id": "M1", "threadId": "T1", "mailboxIds": ["inbox": true], "keywords": ["$seen": true], "from": [["name": nil, "email": "grace@example.com"]], "receivedAt": "2026-10-26T09:30:00Z"],
+                ]], "3"],
+                ["SearchSnippet/get", ["list": [["emailId": "M1", "subject": "<mark>Lunch</mark>", "preview": nil]]], "4"],
             ]]
         }
         let session = try await client.connect()
@@ -257,6 +264,7 @@ final class WrenKitTests: XCTestCase {
         XCTAssertEqual(page.list.first?.email.receivedAt, Date(timeIntervalSince1970: 1_793_007_000))
         XCTAssertEqual(page.list.first?.email.isUnread, false)
         XCTAssertEqual(page.list.first?.snippet, SearchSnippet(subject: "<mark>Lunch</mark>"))
+        XCTAssertEqual(page.list.first?.members?.map(\.id), ["M0", "M1"])
     }
 
     func testTrackingPicturesAreRemovedAndCounted() {

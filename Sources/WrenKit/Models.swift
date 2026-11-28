@@ -108,14 +108,33 @@ public struct Mailbox: Codable, Hashable, Sendable, Identifiable {
     public var sortOrder: Int
     public var totalEmails: Int
     public var unreadEmails: Int
+    /// Conversations in it, and conversations with unread mail in it (what the sidebar counts, as on the web).
+    public var totalThreads: Int
+    public var unreadThreads: Int
 
-    public init(id: String, name: String, role: String?, sortOrder: Int, totalEmails: Int, unreadEmails: Int) {
+    public init(id: String, name: String, role: String?, sortOrder: Int, totalEmails: Int, unreadEmails: Int, totalThreads: Int = 0, unreadThreads: Int = 0) {
         self.id = id
         self.name = name
         self.role = role
         self.sortOrder = sortOrder
         self.totalEmails = totalEmails
         self.unreadEmails = unreadEmails
+        self.totalThreads = totalThreads
+        self.unreadThreads = unreadThreads
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        role = try c.decodeIfPresent(String.self, forKey: .role)
+        sortOrder = try c.decode(Int.self, forKey: .sortOrder)
+        totalEmails = try c.decode(Int.self, forKey: .totalEmails)
+        unreadEmails = try c.decode(Int.self, forKey: .unreadEmails)
+        // Mailboxes kept on this Mac by an earlier version have only the message counts: those stand in until
+        // the server is asked again.
+        totalThreads = try c.decodeIfPresent(Int.self, forKey: .totalThreads) ?? totalEmails
+        unreadThreads = try c.decodeIfPresent(Int.self, forKey: .unreadThreads) ?? unreadEmails
     }
 }
 
@@ -187,8 +206,14 @@ public struct Email: Codable, Hashable, Sendable, Identifiable {
     public var canUnsubscribe: Bool?
     public var unsubscribed: Bool?
 
+    /// When a snoozed message comes back (Fastmail's mail extension), in the lists that ask for it.
+    public var snoozed: Snoozed?
+
     public var isUnread: Bool { keywords["$seen"] != true }
+    /// Starred, as Wren calls it on the web and here ($flagged).
     public var isFlagged: Bool { keywords["$flagged"] == true }
+    /// Marked as important ($important).
+    public var isImportant: Bool { keywords["$important"] == true }
     public var isDraft: Bool { keywords["$draft"] == true }
 
     /// The HTML body, when the message has one.
@@ -210,6 +235,11 @@ public struct Email: Codable, Hashable, Sendable, Identifiable {
             return !html.contains("cid:\(cid)")
         }
     }
+}
+
+/// Email's "snoozed" property: when the message wakes up again.
+public struct Snoozed: Codable, Hashable, Sendable {
+    public var until: Date?
 }
 
 /// A calendar invitation, as Wren's web app shows it (Email's "invite" property).
@@ -302,6 +332,9 @@ public struct Conversation: Codable, Hashable, Sendable, Identifiable {
     public var count: Int
     /// Where a search matched, when the list is a search.
     public var snippet: SearchSnippet?
+    /// Every message of the conversation, with just who sent it, when, where it is and its keywords (for who the
+    /// row names, and which of them wrote something unread). Nil when they couldn't be loaded.
+    public var members: [Email]?
     public var id: String { email.threadId }
 }
 
