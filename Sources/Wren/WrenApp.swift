@@ -58,6 +58,15 @@ struct WrenApp: App {
         .defaultSize(width: 1080, height: 700)
         .commandsRemoved()
         .handlesExternalEvents(matching: [])
+
+        // Opened from Window → Calendar (only when a sign-in has a calendar).
+        Window("Calendar", id: "calendar") {
+            CalendarWindow()
+                .environment(store)
+        }
+        .defaultSize(width: 900, height: 700)
+        .commandsRemoved()
+        .handlesExternalEvents(matching: [])
     }
 }
 
@@ -181,6 +190,11 @@ struct MailCommands: Commands {
             }
         }
         CommandGroup(replacing: .printItem) { PrintCommand(store: store) }
+        CommandGroup(before: .windowList) {
+            if store.anyLogin(has: Feature.calendar) {
+                Button("Calendar") { openWindow(id: "calendar") }
+            }
+        }
         CommandGroup(after: .help) {
             Button("Keyboard Shortcuts…") {
                 store.showingShortcuts = true
