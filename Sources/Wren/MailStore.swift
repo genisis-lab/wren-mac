@@ -132,13 +132,20 @@ final class MailStore {
     var selectedMailbox: MailboxRef?
     var selectedThreads: Set<String> = []
     var search = ""
-    /// Where a search looks: the mailbox being shown, or all mail in every account (but Trash and Junk).
-    var searchScope = SearchScope.mailbox
+    /// Where a search looks: all mail in every account but Trash and Junk (where searching starts, as on the web), or
+    /// the mailbox being shown.
+    var searchScope = SearchScope.everywhere
 
     enum SearchScope: Hashable { case mailbox, everywhere }
 
-    /// A search of all mail is showing, so each row may be from a different mailbox.
-    var searchingEverywhere: Bool { searchScope == .everywhere && !search.trimmingCharacters(in: .whitespaces).isEmpty }
+    /// A search of all mail is showing (All Mailboxes, or words that say where to look, such as in:sent), so each row
+    /// may be from a different mailbox.
+    var searchingEverywhere: Bool {
+        let text = search.trimmingCharacters(in: .whitespaces)
+        return !text.isEmpty && (searchScope == .everywhere || saysWhere(text))
+    }
+    /// Words of the search Wren can't search by (filename:pdf…), to say so under the list's title.
+    private(set) var unsearchable: [String] = []
     /// Only conversations with unread mail (until another mailbox is chosen).
     private(set) var unreadOnly = false
     /// Goes up when the list starts over with other rows. The list is made afresh then: changing a table row by row
@@ -190,6 +197,8 @@ final class MailStore {
     @ObservationIgnored private var listGeneration = 0
     /// Where each row of the list lives (in All Inboxes, each comes from its own sign-in's Inbox).
     @ObservationIgnored private var rowPlaces: [String: MailboxRef] = [:]
+    /// The last search checked for words that say where to look (see saysWhere).
+    @ObservationIgnored private var saidWhere: (text: String, scoped: Bool) = ("", false)
     /// The reload running now; asks for another while it runs wait for it, then share one more.
     @ObservationIgnored private var reloading: Task<Void, Never>?
     @ObservationIgnored private var reloadAll = false
@@ -687,55 +696,45 @@ final class MailStore {
         var rows: [(conversation: Conversation, place: MailboxRef)] = []
         var total = 0
         var loaded = false
+        let typed = search
+        let searching = !typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let everywhere = searchingEverywhere
-        let view = everywhere ? nil : MailView(id: ref.mailbox)
-        if everywhere {
-            // Every account of every sign-in; each row lives in the folder its message is in.
-            for login in logins {
-                for account in login.accounts {
-                    let boxes = login.mailboxes[account.id] ?? []
-                    let skip = boxes.filter { ["trash", "junk"].contains($0.role ?? "") }.map(\.id)
-                    do {
-                        let page = try await login.client.conversations(account: account.id, mailbox: nil, excluding: skip, search: search, unreadOnly: unreadOnly, limit: limit)
-                        guard self.login(login.id) === login else { continue }
-                        rows += page.list.map { ($0, folderPlace(of: $0.email, login: login, account: account.id)) }
-                        total += page.total
-                        loaded = true
-                    } catch {
-                        login.problem = error.localizedDescription
-                    }
-                }
-            }
-        }
-        if let view, let login = login(ref.login) {
-            // A view of one account; as when searching all mail, each row lives in the folder its message is in.
+        if !everywhere, MailView(id: ref.mailbox) == .scheduled, let login = login(ref.login) {
+            // Scheduled isn't a search: it's the messages waiting to go out (kept for its count and for Stop Sending
+            // and Edit), all of them, or those whose subject or recipients have the words typed.
             do {
-                let page = try await viewPage(view, in: ref, login: login, unreadOnly: unreadOnly)
+                let found = try await login.client.scheduledConversations(account: ref.account)
+                login.scheduled[ref.account] = found.submissions
                 if self.login(login.id) === login {
-                    rows += page.list.map { ($0, folderPlace(of: $0.email, login: login, account: ref.account)) }
-                    total += page.total
+                    let list = found.list.filter { $0.matches(typed) }
+                    rows += list.map { ($0, folderPlace(of: $0.email, login: login, account: ref.account)) }
+                    total += list.count
                     loaded = true
                 }
             } catch {
                 login.problem = error.localizedDescription
             }
         }
-        for place in everywhere || view != nil ? [] : ref == .allInboxes ? inboxes : [ref] {
-            guard let login = login(place.login) else { continue }
+        for query in listQueries(ref) {
+            let login = query.login
             do {
-                let page = try await login.client.conversations(account: place.account, mailbox: place.mailbox, search: search, unreadOnly: unreadOnly, limit: limit)
+                let page = try await login.client.conversations(
+                    account: query.account, mailbox: query.place?.mailbox, excluding: query.excluding, keyword: query.keyword,
+                    search: query.search, unreadOnly: unreadOnly, limit: limit
+                )
                 guard self.login(login.id) === login else { continue }
-                rows += page.list.map { ($0, place) }
+                // Searching all mail and in a view, each row lives in the folder its message is in.
+                rows += page.list.map { ($0, query.place ?? folderPlace(of: $0.email, login: login, account: query.account)) }
                 total += page.total
                 loaded = true
-                if search.isEmpty, !unreadOnly {
+                if let place = query.place, !searching, !unreadOnly {
                     login.cache.saveList(.init(conversations: page.list, total: page.total), account: place.account, mailbox: place.mailbox)
                     Spotlight.index(page.list, in: place)
                 }
             } catch {
                 login.problem = error.localizedDescription
                 // Offline: the list from last time.
-                if search.isEmpty, !unreadOnly, let cached = login.cache.list(account: place.account, mailbox: place.mailbox) {
+                if let place = query.place, !searching, !unreadOnly, let cached = login.cache.list(account: place.account, mailbox: place.mailbox) {
                     rows += withQueued(cached.conversations, in: place).map { ($0, place) }
                     total += cached.total
                     loaded = true
@@ -762,18 +761,57 @@ final class MailStore {
         conversations = rows.map(\.conversation)
         rowPlaces = Dictionary(rows.map { ($0.conversation.id, $0.place) }, uniquingKeysWith: { a, _ in a })
         self.total = total
+        unsearchable = searching ? SearchQuery(typed, mailboxes: []).unsupported : []
     }
 
-    /// A page of a view: its search (Starred, Important, All Mail), or for Scheduled the messages waiting to go out,
-    /// kept for its count and for Stop Sending and Edit. Scheduled shows them all, searched or not.
-    private func viewPage(_ view: MailView, in ref: MailboxRef, login: Login, unreadOnly: Bool) async throws -> (list: [Conversation], total: Int) {
-        guard let query = view.search else {
-            let found = try await login.client.scheduledConversations(account: ref.account)
-            login.scheduled[ref.account] = found.submissions
-            return (found.list, found.list.count)
+    /// What the list asks one account for (see JMAPClient.listFilter): its mail in one mailbox, or with `place` nil
+    /// all its mail but `excluding` (a search of all mail, a view), maybe only mail with `keyword`, and what a search
+    /// finds there.
+    private struct ListQuery {
+        let login: Login
+        let account: String
+        /// The mailbox the rows are shown from; nil when each is shown from the folder its message is in.
+        var place: MailboxRef?
+        var excluding: [String] = []
+        var keyword: String?
+        var search: JSON?
+
+        func filter(unreadOnly: Bool) -> JSON {
+            JMAPClient.listFilter(mailbox: place?.mailbox, excluding: excluding, keyword: keyword, unreadOnly: unreadOnly, search: search)
         }
-        let excluding = view.excluded(roles: roles(in: ref))
-        return try await login.client.conversations(account: ref.account, mailbox: nil, excluding: excluding, keyword: query.keyword, search: search, unreadOnly: unreadOnly, limit: limit)
+    }
+
+    /// The list's queries, one for each account it shows (none for Scheduled, which isn't a search). The search is
+    /// read in each account, whose labels differ. A search of all mail leaves Trash and Spam out unless its words say
+    /// where to look, as on the web (in:anywhere takes them in too); in a view it keeps to the view's mail.
+    private func listQueries(_ ref: MailboxRef) -> [ListQuery] {
+        let text = search.trimmingCharacters(in: .whitespacesAndNewlines)
+        func parsed(_ login: Login, _ account: String) -> SearchQuery? {
+            text.isEmpty ? nil : SearchQuery(text, mailboxes: login.mailboxes[account] ?? [])
+        }
+        if searchingEverywhere {
+            return logins.flatMap { login in
+                login.accounts.map { account -> ListQuery in
+                    let query = parsed(login, account.id)
+                    let bins = (login.mailboxes[account.id] ?? []).filter { ["trash", "junk"].contains($0.role ?? "") }.map(\.id)
+                    return ListQuery(login: login, account: account.id, excluding: query?.scoped == true ? [] : bins, search: query?.filter)
+                }
+            }
+        }
+        if let view = MailView(id: ref.mailbox) {
+            guard let found = view.search, let login = login(ref.login) else { return [] }
+            let excluding = view.excluded(roles: roles(in: ref))
+            return [ListQuery(login: login, account: ref.account, excluding: excluding, keyword: found.keyword, search: parsed(login, ref.account)?.filter)]
+        }
+        return (ref == .allInboxes ? inboxes : [ref]).compactMap { place in
+            login(place.login).map { ListQuery(login: $0, account: place.account, place: place, search: parsed($0, place.account)?.filter) }
+        }
+    }
+
+    /// Whether a search's words say where to look (in:sent, in:anywhere), worked out once for each search typed.
+    private func saysWhere(_ text: String) -> Bool {
+        if saidWhere.text != text { saidWhere = (text, SearchQuery(text, mailboxes: []).scoped) }
+        return saidWhere.scoped
     }
 
     /// Bring an account's messages waiting to go out up to date (Scheduled's count). They stay as they were when the
@@ -1051,8 +1089,16 @@ final class MailStore {
         if let place { return await move(ids, in: place, to: "trash", actionName: "Move to Trash") }
         // Mail waiting to go out is stopped, not moved.
         guard selectedView != .scheduled else { return }
-        if currentRole == "trash" { confirmingDelete = ids } else { await move(ids, to: "trash", actionName: "Move to Trash") }
+        if deletesForever {
+            confirmingDelete = ids
+        } else {
+            await move(ids, to: "trash", actionName: "Move to Trash")
+        }
     }
+
+    /// Whether Trash deletes for good here: in the Trash itself, not in a search of all mail (whose rows are mostly
+    /// elsewhere; they're moved to the Trash).
+    var deletesForever: Bool { currentRole == "trash" && !searchingEverywhere }
 
     /// To Spam; in Spam, back to the Inbox. Wren learns from both.
     func junk(_ ids: Set<String>) async {
@@ -1143,7 +1189,8 @@ final class MailStore {
         let groups = places(ids)
         removeFromList(ids)
         do {
-            for (place, ids) in groups {
+            // Only ever what's in the Trash or Spam.
+            for (place, ids) in groups where ["trash", "junk"].contains(roles(in: place)[place.mailbox] ?? "") {
                 try await login(place.login)?.client.destroy(account: place.account, ids: targets(ids, in: place).map(\.id))
             }
         } catch {

@@ -219,3 +219,15 @@ public struct SearchFields: Sendable, Equatable {
         ("Mail, Spam and Trash", "anywhere"),
     ]
 }
+
+extension Conversation {
+    /// Whether every word typed is in the row's subject or among its recipients: how Scheduled, which isn't a search
+    /// on the server, is searched.
+    public func matches(_ text: String) -> Bool {
+        let recipients = (email.to ?? []) + (email.cc ?? []) + (email.bcc ?? [])
+        let places = [email.subject ?? ""] + recipients.flatMap { [$0.name ?? "", $0.email] }
+        return text.split(whereSeparator: \.isWhitespace).allSatisfy { word in
+            places.contains { $0.range(of: word, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
+        }
+    }
+}

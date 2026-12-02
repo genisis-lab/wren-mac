@@ -47,8 +47,8 @@ struct ReaderPane: View {
                     .help("Archive")
                     .disabled(none || ["drafts", "sent", "scheduled"].contains(role))
             }
-            Button { act { await $0.trash($1) } } label: { Label(role == "trash" ? "Delete Forever" : "Trash", systemImage: "trash") }
-                .help(role == "trash" ? "Delete Forever" : "Move to Trash")
+            Button { act { await $0.trash($1) } } label: { Label(store.deletesForever ? "Delete Forever" : "Trash", systemImage: "trash") }
+                .help(store.deletesForever ? "Delete Forever" : "Move to Trash")
                 .disabled(none || role == "scheduled")
             Button { act { await $0.junk($1) } } label: { Label(role == "junk" ? "Not Junk" : "Junk", systemImage: role == "junk" ? "tray.and.arrow.up" : "xmark.bin") }
                 .help(role == "junk" ? "Not Junk" : "Move to Junk")

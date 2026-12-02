@@ -43,13 +43,12 @@ extension JMAPClient {
         return try (r[0]["list"] ?? []).decode([Identity].self)
     }
 
-    /// The newest `limit` conversations in a mailbox, optionally matching a search, and how many there are in all.
-    /// With `unreadOnly`, just the conversations with unread mail there; with `keyword`, just the ones with mail that
-    /// has it (a view: Starred, Important).
+    /// The newest `limit` conversations in a mailbox, optionally matching a search (a `SearchQuery`'s filter), and
+    /// how many there are in all. With `unreadOnly`, just the conversations with unread mail there; with `keyword`,
+    /// just the ones with mail that has it (a view: Starred, Important).
     /// With `mailbox` nil, every mailbox but the ones in `excluding` (searching all mail, leaving out Trash and Junk).
-    public func conversations(account: String, mailbox: String?, excluding: [String] = [], keyword: String? = nil, search: String = "", unreadOnly: Bool = false, limit: Int) async throws -> (list: [Conversation], total: Int) {
-        let words = search.trimmingCharacters(in: .whitespacesAndNewlines)
-        let filter = Self.listFilter(mailbox: mailbox, excluding: excluding, keyword: keyword, unreadOnly: unreadOnly, words: words)
+    public func conversations(account: String, mailbox: String?, excluding: [String] = [], keyword: String? = nil, search: JSON? = nil, unreadOnly: Bool = false, limit: Int) async throws -> (list: [Conversation], total: Int) {
+        let filter = Self.listFilter(mailbox: mailbox, excluding: excluding, keyword: keyword, unreadOnly: unreadOnly, search: search)
         let a = JSON.string(account)
         // When snoozed mail comes back, from a server with the snooze extension (naming a property a server
         // doesn't know fails the request).
@@ -66,11 +65,11 @@ extension JMAPClient {
             // own (the calls after it still run), and is asked for again in parts.
             ("Email/get", ["accountId": a, "#ids": ["resultOf": "2", "name": "Thread/get", "path": "/list/*/emailIds"], "properties": memberProperties]),
         ]
-        // A search also asks where each message matched, to mark the words in the list.
-        if !words.isEmpty {
+        // A search also asks where each message matched, to mark the words in the list (without the marks if that fails).
+        if search != nil {
             calls.append(("SearchSnippet/get", ["accountId": a, "filter": filter, "#emailIds": ["resultOf": "0", "name": "Email/query", "path": "/ids"]]))
         }
-        let r = try await call(calls, mayFail: [3])
+        let r = try await call(calls, mayFail: [3, 4])
         let emails = try (r[1]["list"] ?? []).decode([Email].self)
         var counts: [String: Int] = [:]
         var memberIds: [String] = []
@@ -95,19 +94,42 @@ extension JMAPClient {
     }
 
     /// The Email/query filter for a list: one mailbox's mail, or with `mailbox` nil all mail but what's in the
-    /// `excluding` mailboxes; and only mail with `keyword`, only unread mail, only mail with these words, when asked.
+    /// `excluding` mailboxes; and only mail with `keyword`, only unread mail, only what a search finds (a
+    /// `SearchQuery`'s filter), when asked. That's at most four parameters besides the search's (Wren takes 90).
     /// Mail is left out with NOT inMailbox, not inMailboxOtherThan: on Wren a label is a mailbox too, so that would
     /// still match labelled mail in Trash and Spam.
-    static func listFilter(mailbox: String?, excluding: [String] = [], keyword: String? = nil, unreadOnly: Bool = false, words: String = "") -> JSON {
+    public static func listFilter(mailbox: String?, excluding: [String] = [], keyword: String? = nil, unreadOnly: Bool = false, search: JSON? = nil) -> JSON {
         var condition: [String: JSON] = [:]
         if let mailbox { condition["inMailbox"] = .string(mailbox) }
         if let keyword { condition["hasKeyword"] = .string(keyword) }
         if unreadOnly { condition["notKeyword"] = "$seen" }
-        if !words.isEmpty { condition["text"] = .string(words) }
-        guard mailbox == nil, !excluding.isEmpty else { return .object(condition) }
-        let outside: [JSON] = excluding.map { id in JSON.object(["inMailbox": .string(id)]) }
-        let not = JSON.object(["operator": "NOT", "conditions": .array(outside)])
-        return condition.isEmpty ? not : .object(["operator": "AND", "conditions": .array([.object(condition), not])])
+        var rest: [JSON] = []
+        if let search {
+            // A search of one condition joins the list's own, unless they name the same property.
+            if let words = search.object, !words.keys.contains("operator"), Set(words.keys).isDisjoint(with: condition.keys) {
+                condition.merge(words) { mine, _ in mine }
+            } else {
+                rest.append(search)
+            }
+        }
+        if mailbox == nil, !excluding.isEmpty {
+            let outside: [JSON] = excluding.map { id in JSON.object(["inMailbox": .string(id)]) }
+            rest.append(["operator": "NOT", "conditions": .array(outside)])
+        }
+        let own: [JSON] = condition.isEmpty ? [] : [.object(condition)]
+        return allOf(own + rest) ?? [:]
+    }
+
+    /// Every one of these conditions: the one, or an AND of them, with the ANDs among them spliced in so the filter
+    /// stays shallow (Wren takes one nested at most six deep). Empty conditions match anything, so they go. Nil
+    /// when nothing is left.
+    static func allOf(_ conditions: [JSON]) -> JSON? {
+        let flat = conditions.flatMap { c -> [JSON] in
+            if c["operator"] == "AND", let inner = c["conditions"]?.array { return inner }
+            return c == [:] ? [] : [c]
+        }
+        if flat.count > 1 { return ["operator": "AND", "conditions": .array(flat)] }
+        return flat.first
     }
 
     /// What changed in an account's mail since a state (Email/changes, RFC 8620 5.2), following `hasMoreChanges` to

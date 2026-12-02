@@ -234,7 +234,7 @@ struct MailCommands: Commands {
                 }
             }
             .disabled(selection.isEmpty || store.moveTargets.isEmpty)
-            Button(store.currentRole == "trash" ? "Delete Forever…" : "Move to Trash") { act { await $0.trash($1) } }
+            Button(store.deletesForever ? "Delete Forever…" : "Move to Trash") { act { await $0.trash($1) } }
                 .keyboardShortcut(.delete, modifiers: .command)
                 .disabled(selection.isEmpty || store.selectedView == .scheduled)
             Button(store.currentRole == "junk" ? "Not Junk" : "Move to Junk") { act { await $0.junk($1) } }

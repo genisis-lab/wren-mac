@@ -77,7 +77,11 @@ struct ConversationList: View {
     }
 
     private var subtitle: String {
-        if !store.search.isEmpty { return store.total == 1 ? "1 result" : "\(store.total.formatted()) results" }
+        if !store.search.isEmpty {
+            let found = store.total == 1 ? "1 result" : "\(store.total.formatted()) results"
+            // Words Wren can't search by aren't searched for, so it says so.
+            return store.unsearchable.isEmpty ? found : "\(found) · Can’t search by \(store.unsearchable.joined(separator: ", "))"
+        }
         let unread = store.mailbox(store.selectedMailbox)?.unreadThreads ?? 0
         if store.unreadOnly { return store.total == 1 ? "1 unread conversation" : "\(store.total.formatted()) unread conversations" }
         let all = store.total == 1 ? "1 conversation" : "\(store.total.formatted()) conversations"
@@ -142,7 +146,7 @@ private struct RowActions: ViewModifier {
                     if store.canMoveToInbox { await store.moveToInbox([id]) } else { await store.archive([id]) }
                 }
             }
-            .accessibilityAction(named: store.currentRole == "trash" ? "Delete Forever" : "Move to Trash") {
+            .accessibilityAction(named: store.deletesForever ? "Delete Forever" : "Move to Trash") {
                 Task { await store.trash([id]) }
             }
             .accessibilityAction(named: "Open in New Window") { store.openInWindow(id) }
@@ -483,7 +487,7 @@ private struct MoveActions: View {
         if !["archive", "drafts", "sent"].contains(role) {
             Button("Archive") { Task { await store.archive(ids) } }
         }
-        Button(role == "trash" ? "Delete Forever…" : "Move to Trash") { Task { await store.trash(ids) } }
+        Button(store.deletesForever ? "Delete Forever…" : "Move to Trash") { Task { await store.trash(ids) } }
         if !["drafts", "sent"].contains(role) {
             Button(role == "junk" ? "Not Junk" : "Move to Junk") { Task { await store.junk(ids) } }
         }

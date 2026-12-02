@@ -133,4 +133,32 @@ final class SearchQueryTests: XCTestCase {
         XCTAssertEqual(other.folder, "anywhere")
         XCTAssertEqual(SearchFields().query, "")
     }
+
+    func testSearchesJoinWhatTheListShows() {
+        // One condition joins the list's own; more go alongside it in one AND, so the filter stays shallow.
+        XCTAssertEqual(JMAPClient.listFilter(mailbox: "inbox", search: filter("lunch")), ["inMailbox": "inbox", "text": "lunch"])
+        XCTAssertEqual(JMAPClient.listFilter(mailbox: "inbox", search: filter("from:ada lunch")), ["operator": "AND", "conditions": [
+            ["inMailbox": "inbox"], ["from": "ada"], ["text": "lunch"],
+        ]])
+        // The same property twice stays two conditions.
+        XCTAssertEqual(JMAPClient.listFilter(mailbox: "inbox", unreadOnly: true, search: filter("is:unread")), ["operator": "AND", "conditions": [
+            ["inMailbox": "inbox", "notKeyword": "$seen"], ["notKeyword": "$seen"],
+        ]])
+        // A view's search keeps the view: starred mail outside Spam and Trash.
+        XCTAssertEqual(JMAPClient.listFilter(mailbox: nil, excluding: ["junk", "trash"], keyword: "$flagged", search: filter("lunch")), ["operator": "AND", "conditions": [
+            ["hasKeyword": "$flagged", "text": "lunch"], ["operator": "NOT", "conditions": [["inMailbox": "junk"], ["inMailbox": "trash"]]],
+        ]])
+        // Words that say where to look are the whole filter.
+        XCTAssertEqual(JMAPClient.listFilter(mailbox: nil, search: filter("in:sent lunch")), ["operator": "AND", "conditions": [["inMailbox": "sent"], ["text": "lunch"]]])
+        XCTAssertEqual(JMAPClient.listFilter(mailbox: nil, search: nil), [:])
+    }
+
+    func testScheduledIsSearchedBySubjectAndRecipients() {
+        let email = Email(id: "M1", threadId: "T1", mailboxIds: ["drafts": true], keywords: [:], to: [EmailAddress(name: "Grace Hopper", email: "grace@example.com")], subject: "Lunch on Friday")
+        let row = Conversation(email: email, count: 1)
+        XCTAssertTrue(row.matches("lunch GRACE"))
+        XCTAssertTrue(row.matches("example.com"))
+        XCTAssertTrue(row.matches(" "))
+        XCTAssertFalse(row.matches("lunch ada"))
+    }
 }
