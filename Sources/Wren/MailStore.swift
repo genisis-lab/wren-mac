@@ -146,6 +146,10 @@ final class MailStore {
     }
     /// Words of the search Wren can't search by (filename:pdf…), to say so under the list's title.
     private(set) var unsearchable: [String] = []
+    /// "Select all N conversations" was chosen (see selectsAll).
+    private(set) var selectingAll = false
+    /// "Delete Forever" was asked for every conversation the list finds, not only the loaded ones.
+    private(set) var deletingAll = false
     /// Only conversations with unread mail (until another mailbox is chosen).
     private(set) var unreadOnly = false
     /// Goes up when the list starts over with other rows. The list is made afresh then: changing a table row by row
@@ -197,6 +201,8 @@ final class MailStore {
     @ObservationIgnored private var listGeneration = 0
     /// Where each row of the list lives (in All Inboxes, each comes from its own sign-in's Inbox).
     @ObservationIgnored private var rowPlaces: [String: MailboxRef] = [:]
+    /// What the list showed when "Select all" was chosen.
+    @ObservationIgnored private var selectingAllKey: ListKey?
     /// The last search checked for words that say where to look (see saysWhere).
     @ObservationIgnored private var saidWhere: (text: String, scoped: Bool) = ("", false)
     /// The reload running now; asks for another while it runs wait for it, then share one more.
@@ -664,6 +670,7 @@ final class MailStore {
 
     /// Show the selected mailbox from the top: what it showed last time, then what's on the server.
     func showMailbox() async {
+        selectingAll = false
         selectedThreads = openAfterLoad.map { [$0] } ?? []
         openAfterLoad = nil
         conversations = []
@@ -682,6 +689,7 @@ final class MailStore {
     /// Show only unread mail, or everything again.
     func toggleUnreadOnly() async {
         unreadOnly.toggle()
+        selectingAll = false
         limit = 50
         await loadList()
     }
@@ -762,6 +770,10 @@ final class MailStore {
         rowPlaces = Dictionary(rows.map { ($0.conversation.id, $0.place) }, uniquingKeysWith: { a, _ in a })
         self.total = total
         unsearchable = searching ? SearchQuery(typed, mailboxes: []).unsupported : []
+        // "Select all" takes in rows that come later (more of the list, new mail), until the list shows something else.
+        if selectingAll {
+            if selectingAllKey == listKey { selectedThreads = Set(conversations.map(\.id)) } else { selectingAll = false }
+        }
     }
 
     /// What the list asks one account for (see JMAPClient.listFilter): its mail in one mailbox, or with `place` nil
@@ -1090,6 +1102,7 @@ final class MailStore {
         // Mail waiting to go out is stopped, not moved.
         guard selectedView != .scheduled else { return }
         if deletesForever {
+            deletingAll = isAll(ids)
             confirmingDelete = ids
         } else {
             await move(ids, to: "trash", actionName: "Move to Trash")
@@ -1143,6 +1156,7 @@ final class MailStore {
     private func move(_ ids: Set<String>, in only: MailboxRef? = nil, to role: String, actionName: String) async {
         // Mail waiting to go out is stopped, not moved.
         if only == nil, selectedView == .scheduled { return }
+        if only == nil, isAll(ids) { return await changeAll(.move(role)) }
         // In a view each whole conversation moves, as on the web, and it stays in the view when it's archived or
         // back in the Inbox (views leave out only Spam, Trash and, but for Starred, Drafts).
         let whole = only == nil && wholeConversations
@@ -1186,6 +1200,10 @@ final class MailStore {
     }
 
     func deleteForever(_ ids: Set<String>) async {
+        if deletingAll {
+            deletingAll = false
+            return await changeAll(.destroy)
+        }
         let groups = places(ids)
         removeFromList(ids)
         do {
@@ -1200,6 +1218,7 @@ final class MailStore {
     }
 
     func setRead(_ ids: Set<String>, _ read: Bool, in only: MailboxRef? = nil) async {
+        if only == nil, isAll(ids) { return await changeAll(.read(read)) }
         updateRows(ids, "$seen", read, newestOnly: !read)
         let groups = only.map { [$0: ids] } ?? places(ids)
         let whole = only == nil && wholeConversations
@@ -1229,6 +1248,7 @@ final class MailStore {
     /// Add a star to these conversations, or take it off when they all have one ($flagged).
     func toggleStar(_ ids: Set<String>) async {
         let star = !conversations.filter { ids.contains($0.id) }.allSatisfy { isStarred($0) }
+        if isAll(ids) { return await changeAll(.star(star)) }
         updateRows(ids, "$flagged", star, newestOnly: star)
         let groups = places(ids)
         for (place, ids) in groups {
@@ -1240,6 +1260,7 @@ final class MailStore {
     /// Mark these conversations as important, or not when they all are ($important).
     func toggleImportant(_ ids: Set<String>) async {
         let important = !conversations.filter { ids.contains($0.id) }.allSatisfy { isImportant($0) }
+        if isAll(ids) { return await changeAll(.important(important)) }
         updateRows(ids, "$important", important)
         let groups = places(ids)
         for (place, ids) in groups {
@@ -1262,9 +1283,9 @@ final class MailStore {
 
     /// Snoozing is offered everywhere but Trash, Spam and Scheduled, as on the web, in accounts whose server supports
     /// it, for conversations with mail in the Inbox or Archive: the server snoozes nothing else (not mail waiting to
-    /// go out, nor drafts).
+    /// go out, nor drafts). Not for every conversation the list finds ("Select all"): only loaded ones snooze.
     func canSnooze(_ ids: Set<String>) -> Bool {
-        guard let ref = selectedMailbox, !["trash", "junk", "scheduled"].contains(currentRole ?? "") else { return false }
+        guard !isAll(ids), let ref = selectedMailbox, !["trash", "junk", "scheduled"].contains(currentRole ?? "") else { return false }
         let refs = ref == .allInboxes ? inboxes : [ref]
         guard !refs.isEmpty, refs.allSatisfy({ r in login(r.login)?.accounts.first { $0.id == r.account }?.canSnooze == true }) else { return false }
         return conversations.contains { c in ids.contains(c.id) && (place(of: c.id).map { c.canSnooze(roles: roles(in: $0)) } ?? false) }
@@ -1287,6 +1308,7 @@ final class MailStore {
     }
 
     func setLabel(_ label: Mailbox, _ on: Bool, for ids: Set<String>) async {
+        if isAll(ids) { return await changeAll(.label(label.id, on)) }
         if !on && label.id == selectedMailbox?.mailbox { removeFromList(ids) }
         // Labels belong to one account.
         let groups = places(ids).filter { labels(in: $0.key).contains(label) }
@@ -1356,6 +1378,10 @@ final class MailStore {
 
     /// Conversations dropped on a sidebar mailbox: moved to a folder, or given a label.
     func drop(_ ids: Set<String>, on ref: MailboxRef) async {
+        // The selection, after "Select all": every conversation the list finds in that account.
+        if isAll(ids), let target = mailbox(ref) {
+            return await changeAll(target.role.map { BulkChange.move($0) } ?? .label(target.id, true), in: ref)
+        }
         let ids = ids.filter { place(of: $0).map { $0.login == ref.login && $0.account == ref.account } ?? false }
         guard !ids.isEmpty, let target = mailbox(ref) else { return }
         if let role = target.role {
@@ -1435,6 +1461,8 @@ final class MailStore {
 
     /// Take rows out of the list right away; when the selection goes with them, select the next one, as Mail does.
     private func removeFromList(_ ids: Set<String>) {
+        // The list isn't what "Select all" was chosen for any more.
+        selectingAll = false
         var next: String?
         if !selectedThreads.isEmpty, selectedThreads.isSubset(of: ids), let last = conversations.lastIndex(where: { ids.contains($0.id) }) {
             next = conversations[(last + 1)...].first { !ids.contains($0.id) }?.id ?? conversations[..<last].last { !ids.contains($0.id) }?.id
@@ -1448,6 +1476,84 @@ final class MailStore {
     /// A critically damped spring, or none when Reduce Motion is on.
     static var motion: Animation? {
         NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? nil : .smooth(duration: 0.3)
+    }
+
+    // MARK: Selecting
+
+    /// Select the loaded rows the Select menu picks (All, None, Read, Unread, Starred, Unstarred), as on the web.
+    func select(_ choice: RowChoice) {
+        selectingAll = false
+        selectedThreads = Set(conversations.filter { choice.picks(unread: isUnread($0), starred: isStarred($0)) }.map(\.id))
+    }
+
+    /// Every loaded row is selected and the list has more than are loaded: the bar above the list offers them all
+    /// ("Select all N conversations"), as on the web.
+    var offersSelectAll: Bool {
+        total > conversations.count && !conversations.isEmpty && conversations.allSatisfy { selectedThreads.contains($0.id) }
+    }
+
+    /// Every conversation the list finds is selected, not only the loaded ones, for as long as the list shows what
+    /// they were selected in: actions on the selection change them all on the server (see changeAll).
+    var selectsAll: Bool { selectingAll && selectingAllKey == listKey && offersSelectAll }
+
+    /// "Select all N conversations in …".
+    func selectAll() {
+        selectedThreads = Set(conversations.map(\.id))
+        selectingAll = true
+        selectingAllKey = listKey
+    }
+
+    /// "Clear selection", after "Select all".
+    func clearSelection() {
+        selectingAll = false
+        selectedThreads = []
+    }
+
+    /// The selection changed: once a loaded row is left out, "Select all" is over (selecting every row again selects
+    /// the loaded ones, until it's chosen again).
+    func selectionChanged() {
+        if selectingAll, !conversations.allSatisfy({ selectedThreads.contains($0.id) }) { selectingAll = false }
+    }
+
+    /// Whether an action on these conversations is on every one the list finds: they're the selection, and it
+    /// selects all.
+    private func isAll(_ ids: Set<String>) -> Bool { selectsAll && ids == selectedThreads }
+
+    /// What the list shows: "Select all" holds while it's the same.
+    private struct ListKey: Equatable {
+        var mailbox: MailboxRef?
+        var search: String
+        var scope: SearchScope
+        var unreadOnly: Bool
+    }
+
+    private var listKey: ListKey { ListKey(mailbox: selectedMailbox, search: search, scope: searchScope, unreadOnly: unreadOnly) }
+
+    /// Make a change to every conversation the list finds, not only the loaded ones ("Select all"), on the server:
+    /// account by account (only `only`'s, when given), in rounds of 500 messages found by the list's own filter, never
+    /// a list of every id (see JMAPClient.changeAll). It can't be undone; the list loads again once it's done.
+    private func changeAll(_ change: BulkChange, in only: MailboxRef? = nil) async {
+        guard let ref = selectedMailbox else { return }
+        let whole = wholeConversations
+        let unreadOnly = self.unreadOnly
+        let queries = listQueries(ref).filter { query in
+            let place = MailboxRef(login: query.login.id, account: query.account, mailbox: "")
+            if let only, only.login != place.login || only.account != place.account { return false }
+            // A label belongs to one account.
+            if case .label(let id, _) = change { return labels(in: place).contains { $0.id == id } }
+            return true
+        }
+        clearSelection()
+        for query in queries {
+            let place = MailboxRef(login: query.login.id, account: query.account, mailbox: "")
+            do {
+                let filter = query.filter(unreadOnly: unreadOnly)
+                try await query.login.client.changeAll(change, matching: filter, roles: roles(in: place), whole: whole, account: query.account)
+            } catch {
+                alert = error.localizedDescription
+            }
+        }
+        await refresh(logins: Set(queries.map(\.login.id)))
     }
 
     // MARK: Writing

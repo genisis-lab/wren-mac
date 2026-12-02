@@ -20,6 +20,9 @@ mail apps have to be turned on in Wren (Admin → Settings & policies → Securi
   older_than:, newer_than:, larger:, smaller:, "quoted words", and -word to leave a word out): all mail
   but Trash and Spam (in:anywhere looks there too), or just the mailbox you're looking at. Search
   Options (the sliders by the search field) writes a search for you
+- Select from the Mailbox menu: All, None, Read, Unread, Starred or Unstarred. With every loaded
+  conversation selected, the bar above the list selects every one in the mailbox or search, and actions
+  then change them all on the server (Delete Forever still asks first)
 - Rows as on the web: the last three people in the conversation ("me" for you, bold when they wrote
   something unread), stars and Important, "Draft", the Inbox and up to three labels, the account in All
   Inboxes and when snoozed mail comes back; in dark mode unread rows sit on a lighter band

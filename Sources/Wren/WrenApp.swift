@@ -192,6 +192,13 @@ struct MailCommands: Commands {
                 .keyboardShortcut("n", modifiers: [.command, .shift])
                 .disabled(!signedIn)
             Divider()
+            // Which loaded rows to select, as the web's Select menu.
+            Menu("Select") {
+                ForEach(RowChoice.allCases, id: \.self) { choice in
+                    Button(choice.title) { store.select(choice) }
+                }
+            }
+            .disabled(!signedIn || store.conversations.isEmpty)
             Button(store.unreadOnly ? "Show All Messages" : "Show Unread Only") { Task { await store.toggleUnreadOnly() } }
                 .keyboardShortcut("l")
                 .disabled(!signedIn)

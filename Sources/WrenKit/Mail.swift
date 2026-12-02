@@ -7,6 +7,8 @@ let listProperties: JSON = ["threadId", "mailboxIds", "keywords", "from", "to", 
 let memberProperties: JSON = ["threadId", "mailboxIds", "keywords", "from", "receivedAt"]
 /// The most ids a /get call asks for (RFC 8620's maxObjectsInGet; Wren's is 500).
 let idsPerGet = 500
+/// The most messages one Email/set changes (RFC 8620's maxObjectsInSet; Wren's is 500 too).
+let idsPerSet = 500
 /// What the reader needs of each message (and the invitation in it, from a server with Wren's extension).
 let fullProperties = [
     "threadId", "mailboxIds", "keywords", "from", "to", "cc", "bcc", "replyTo", "subject", "receivedAt", "preview", "hasAttachment",
@@ -184,18 +186,29 @@ extension JMAPClient {
         return try (r[1]["list"] ?? []).decode([Email].self)
     }
 
-    /// The messages of some conversations, with just what's needed to change them.
+    /// The messages of some conversations, with just what's needed to change them. As many conversations as one
+    /// /get takes at a time; more messages than that fail on their own, and are asked for again in parts.
     public func members(account: String, threadIds: [String]) async throws -> [Email] {
         let a = JSON.string(account)
-        let r = try await call([
-            ("Thread/get", ["accountId": a, "ids": .array(threadIds.map(JSON.string))]),
-            ("Email/get", [
-                "accountId": a, "#ids": ["resultOf": "0", "name": "Thread/get", "path": "/list/*/emailIds"],
-                // Who sent each, too: an action on a whole conversation moves only mail you were sent to Spam.
-                "properties": memberProperties,
-            ]),
-        ])
-        return try (r[1]["list"] ?? []).decode([Email].self)
+        var out: [Email] = []
+        for start in stride(from: 0, to: threadIds.count, by: idsPerGet) {
+            let part = threadIds[start..<min(start + idsPerGet, threadIds.count)]
+            let r = try await call([
+                ("Thread/get", ["accountId": a, "ids": .array(part.map(JSON.string))]),
+                ("Email/get", [
+                    "accountId": a, "#ids": ["resultOf": "0", "name": "Thread/get", "path": "/list/*/emailIds"],
+                    // Who sent each, too: an action on a whole conversation moves only mail you were sent to Spam.
+                    "properties": memberProperties,
+                ]),
+            ], mayFail: [1])
+            if r.failed(1) {
+                let ids = (r[0]["list"]?.array ?? []).flatMap { ($0["emailIds"]?.array ?? []).compactMap(\.string) }
+                out += try await emails(ids, account: account, properties: memberProperties)
+            } else {
+                out += try (r[1]["list"] ?? []).decode([Email].self)
+            }
+        }
+        return out
     }
 
     /// The out-of-office reply, for an account with the vacationresponse capability.
@@ -232,18 +245,23 @@ extension JMAPClient {
         }
     }
 
-    /// Apply patches (email id → PatchObject); throws if any is refused.
+    /// Apply patches (email id → PatchObject), as many as one Email/set takes at a time; throws if any is refused.
     public func update(account: String, _ patches: [String: JSON]) async throws {
-        guard !patches.isEmpty else { return }
-        let r = try await call([("Email/set", ["accountId": .string(account), "update": .object(patches)])])
-        try checkSet(r[0])
+        let all = patches.sorted { $0.key < $1.key }
+        for start in stride(from: 0, to: all.count, by: idsPerSet) {
+            let part = Dictionary(uniqueKeysWithValues: all[start..<min(start + idsPerSet, all.count)].map { ($0.key, $0.value) })
+            let r = try await call([("Email/set", ["accountId": .string(account), "update": .object(part)])])
+            try checkSet(r[0])
+        }
     }
 
-    /// Delete messages for good.
+    /// Delete messages for good, as many as one Email/set takes at a time.
     public func destroy(account: String, ids: [String]) async throws {
-        guard !ids.isEmpty else { return }
-        let r = try await call([("Email/set", ["accountId": .string(account), "destroy": .array(ids.map(JSON.string))])])
-        try checkSet(r[0])
+        for start in stride(from: 0, to: ids.count, by: idsPerSet) {
+            let part = ids[start..<min(start + idsPerSet, ids.count)]
+            let r = try await call([("Email/set", ["accountId": .string(account), "destroy": .array(part.map(JSON.string))])])
+            try checkSet(r[0])
+        }
     }
 
     /// Mark every unread message in a mailbox as read. Returns how many there were.
@@ -261,13 +279,19 @@ extension JMAPClient {
     }
 
     /// Change every message matching a filter, 500 at a time (the most Wren takes in one Email/set). Each round must
-    /// take its messages out of the filter, which is how the next round finds the rest.
-    private func each(_ filter: JSON, account: String, _ change: ([String]) -> [String: JSON]) async throws -> Int {
+    /// take its messages out of the filter, which is how the next round finds the rest. With `newestOnly`, a round
+    /// finds only the newest matching message of each conversation (what a star goes on).
+    func each(_ filter: JSON, newestOnly: Bool = false, account: String, _ change: ([String]) -> [String: JSON]) async throws -> Int {
         let a = JSON.string(account)
         var done = 0
+        var query: [String: JSON] = ["accountId": a, "filter": filter, "limit": .number(Double(idsPerSet))]
+        if newestOnly {
+            query["collapseThreads"] = true
+            query["sort"] = [["property": "receivedAt", "isAscending": false]]
+        }
         // shortcut: stops after 100,000 messages; run it again for a mailbox bigger than that.
         for _ in 0..<200 {
-            let found = try await call([("Email/query", ["accountId": a, "filter": filter, "limit": 500])])
+            let found = try await call([("Email/query", .object(query))])
             let ids = (found[0]["ids"]?.array ?? []).compactMap(\.string)
             guard !ids.isEmpty else { break }
             var args = change(ids)
