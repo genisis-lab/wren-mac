@@ -101,6 +101,8 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           for old in $(git ls-remote --heads origin 'screens/*' | sed 's#.*refs/heads/##'); do git push origin --delete "$old" || true; done
+          # The build may have regenerated tracked files such as Wren.xcodeproj; put them back so the switch can go ahead.
+          git reset -q --hard
           git switch --orphan "screens/$GITHUB_RUN_ID"
           git add -f shots
           git commit -qm "Screenshots from run $GITHUB_RUN_ID"
