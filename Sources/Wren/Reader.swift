@@ -155,7 +155,14 @@ struct MessageView: View {
     private var plainMessage: some View {
         let allowRemote = loadRemote || loadRemoteAlways
         // Tracking pictures are taken out before anything else sees the message.
-        let content = email.html.map(Trackers.strip)
+        var content = email.html.map(Trackers.strip)
+        // With the picture proxy, remote pictures load through Wren, never straight from the sender.
+        var pictureOrigin: String?
+        if allowRemote, let html = content?.html, store.account(in: windowPlace)?.has(Feature.images) == true,
+           let proxy = RemotePictures.prepare(email.images) {
+            content?.html = RemotePictures.rewrite(html, images: proxy.images)
+            pictureOrigin = proxy.origin
+        }
         if let html = content?.html, !allowRemote, hasRemoteContent(html) {
             HStack {
                 Label("Remote content is hidden to protect your privacy.", systemImage: "eye.slash")
@@ -172,14 +179,14 @@ struct MessageView: View {
                 .foregroundStyle(.secondary)
                 .help("Wren removed pictures whose only job is to tell the sender when you open the message.")
         }
-        MessageBody(email: email, html: content?.html, allowRemote: allowRemote)
+        MessageBody(email: email, html: content?.html, allowRemote: allowRemote, imageOrigin: pictureOrigin)
         if !email.files.isEmpty { AttachmentList(files: email.files) }
     }
 
     /// Who, when and to whom; click to fold or open the message.
     private var header: some View {
         HStack(alignment: .top, spacing: 12) {
-            Avatar(address: sender)
+            SenderAvatar(email: email)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline) {
                     Text(sender?.displayName ?? "Unknown Sender")
@@ -370,12 +377,14 @@ struct MessageBody: View {
     /// The HTML to show, trackers taken out (nil for a plain-text message).
     let html: String?
     let allowRemote: Bool
+    /// The picture proxy's server, when remote pictures come through it.
+    var imageOrigin: String? = nil
 
     var body: some View {
         if let html {
             // Worked out here, once for the message, rather than each time its page reports a new height.
             let marked = Quotes.mark(html)
-            HTMLMessageBody(email: email, html: marked.html, folds: marked.folds, designed: DarkMail.looksDesigned(html), allowRemote: allowRemote)
+            HTMLMessageBody(email: email, html: marked.html, folds: marked.folds, designed: DarkMail.looksDesigned(html), allowRemote: allowRemote, imageOrigin: imageOrigin)
         } else {
             PlainMessageBody(email: email)
         }
@@ -407,6 +416,7 @@ private struct HTMLMessageBody: View {
     let folds: Bool
     let designed: Bool
     let allowRemote: Bool
+    let imageOrigin: String?
     @Environment(MailStore.self) private var store
     @Environment(\.conversationPlace) private var windowPlace
     @Environment(\.find) private var find
@@ -445,7 +455,7 @@ private struct HTMLMessageBody: View {
 
     private var page: some View {
         MessageWebView(
-            html: html, allowRemote: allowRemote, inline: email.attachments ?? [],
+            html: html, allowRemote: allowRemote, imageOrigin: imageOrigin, inline: email.attachments ?? [],
             download: { [store, windowPlace] in try await store.download($0, in: windowPlace) }, openLink: open, height: $height,
             zoom: textSize, find: find?.query ?? "", findCurrent: find?.current,
             onFound: { [find] count, y in
@@ -570,22 +580,38 @@ private struct ColoursToggle: View {
 
 struct Avatar: View {
     let address: EmailAddress?
-    private static let colors: [Color] = [.blue, .indigo, .purple, .pink, .red, .orange, .green, .teal, .cyan, .brown]
+    /// Their picture, when there is one to show instead of the initials.
+    var image: NSImage? = nil
+    var size: CGFloat = 40
 
     var body: some View {
-        let name = address?.displayName ?? "?"
-        let initials = name.split(separator: " ").prefix(2).compactMap(\.first).map(String.init).joined().uppercased()
-        // A stable color per address (hashValue changes between launches).
-        let index = (address?.email.lowercased().unicodeScalars.reduce(0) { $0 + Int($1.value) } ?? 0) % Self.colors.count
+        let key = address?.email ?? address?.displayName ?? "?"
+        let rgb = AvatarLook.color(for: key)
+        let fill = Color(red: Double((rgb >> 16) & 0xff) / 255, green: Double((rgb >> 8) & 0xff) / 255, blue: Double(rgb & 0xff) / 255)
         Circle()
-            .fill(Self.colors[index].gradient)
-            .frame(width: 36, height: 36)
-            .overlay {
-                Text(initials.isEmpty ? "?" : initials)
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(.white)
-            }
+            .fill(fill)
+            .frame(width: size, height: size)
+            .overlay { initials }
+            .overlay { picture }
+            .clipShape(Circle())
             .accessibilityHidden(true)
+    }
+
+    private var initials: some View {
+        Text(AvatarLook.initials(address?.displayName ?? "?"))
+            .font(.system(size: size * 0.4, weight: .semibold))
+            .foregroundStyle(.white)
+    }
+
+    @ViewBuilder
+    private var picture: some View {
+        if let image {
+            Image(nsImage: image)
+                .resizable()
+                .scaledToFill()
+                .frame(width: size, height: size)
+                .clipped()
+        }
     }
 }
 

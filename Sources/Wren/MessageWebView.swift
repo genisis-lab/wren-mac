@@ -17,6 +17,9 @@ struct MessageWebView: NSViewRepresentable {
 
     let html: String
     let allowRemote: Bool
+    /// When remote pictures come through Wren's picture proxy, the server they come from (`https://host[:port]`):
+    /// only that, `cid:` and `data:` may load as pictures. Nil loads them from anywhere (a server without the proxy).
+    var imageOrigin: String? = nil
     let inline: [BodyPart]
     let download: @MainActor (BodyPart) async throws -> Data
     let openLink: (URL) -> Void
@@ -236,9 +239,16 @@ struct MessageWebView: NSViewRepresentable {
     /// The page around the message. The Content-Security-Policy is what keeps remote content out: email can add
     /// its own policies, but policies only ever add up, so it can't loosen this one. Wren's <html> always carries
     /// its class and look: a stray <html> tag in the mail only adds attributes that aren't there yet.
-    static func document(_ html: String, allowRemote: Bool, look: Look = .paper, showQuotes: Bool = true) -> String {
+    static func document(_ html: String, allowRemote: Bool, look: Look = .paper, showQuotes: Bool = true, imageOrigin: String? = nil) -> String {
+        let remotePolicy: String
+        if let imageOrigin {
+            // Through the proxy nothing else may be fetched from the sender: not pictures, style sheets or fonts.
+            remotePolicy = "script-src 'none'; object-src 'none'; frame-src 'none'; form-action 'none'; img-src \(imageOrigin) cid: data:; style-src 'unsafe-inline'; font-src data:"
+        } else {
+            remotePolicy = "script-src 'none'; object-src 'none'; frame-src 'none'; form-action 'none'"
+        }
         let policy = allowRemote
-            ? "script-src 'none'; object-src 'none'; frame-src 'none'; form-action 'none'"
+            ? remotePolicy
             : "default-src 'none'; img-src cid: data:; style-src 'unsafe-inline'; font-src data:; form-action 'none'"
         return """
         <!doctype html><html class="\(showQuotes ? "wren-show-quotes" : "")" data-wren-look="\(look.rawValue)"><head><meta charset="utf-8">
@@ -297,7 +307,7 @@ struct MessageWebView: NSViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, WKNavigationDelegate, WKURLSchemeHandler, WKScriptMessageHandler {
         var parent: MessageWebView
-        private var loaded: (html: String, allowRemote: Bool, look: Look)?
+        private var loaded: (html: String, allowRemote: Bool, look: Look, imageOrigin: String?)?
         private var stopped = Set<ObjectIdentifier>()
         /// The page has finished loading, what Find last marked in it, and whether its folded quotes show.
         private var ready = false
@@ -310,13 +320,13 @@ struct MessageWebView: NSViewRepresentable {
 
         /// Load the message, unless it's already showing as asked.
         func load(into view: WKWebView) {
-            if let loaded, loaded.html == parent.html, loaded.allowRemote == parent.allowRemote, loaded.look == parent.look { return }
-            loaded = (parent.html, parent.allowRemote, parent.look)
+            if let loaded, loaded.html == parent.html, loaded.allowRemote == parent.allowRemote, loaded.look == parent.look, loaded.imageOrigin == parent.imageOrigin { return }
+            loaded = (parent.html, parent.allowRemote, parent.look, parent.imageOrigin)
             ready = false
             found = nil
             pageShowsQuotes = parent.quotesShown
             (view as? MessageWKWebView)?.scrollsSideways = false
-            view.loadHTMLString(MessageWebView.document(parent.html, allowRemote: parent.allowRemote, look: parent.look, showQuotes: pageShowsQuotes), baseURL: nil)
+            view.loadHTMLString(MessageWebView.document(parent.html, allowRemote: parent.allowRemote, look: parent.look, showQuotes: pageShowsQuotes, imageOrigin: parent.imageOrigin), baseURL: nil)
         }
 
         /// The page's height in its own (CSS) pixels; on screen it's that times the zoom.
