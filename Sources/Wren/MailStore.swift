@@ -697,7 +697,6 @@ final class MailStore {
         await loadList()
     }
 
-    /// Show only unread mail, or everything again.
     /// Show another Inbox tab.
     func selectInboxTab(_ tab: InboxTab) async {
         guard tab != inboxTab else { return }
@@ -709,6 +708,7 @@ final class MailStore {
         await loadList()
     }
 
+    /// Show only unread mail, or everything again.
     func toggleUnreadOnly() async {
         unreadOnly.toggle()
         selectingAll = false
