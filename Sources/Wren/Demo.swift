@@ -55,6 +55,8 @@ struct Demo: ViewModifier {
     }
 
     private func select(_ match: (Conversation) -> Bool) async {
+        // Just after a mailbox changes the list still holds the last one's conversations, so wait for this one.
+        await until { store.conversations.contains(where: match) }
         guard let c = store.conversations.first(where: match) else { return log("no such conversation") }
         store.selectedThreads = [c.id]
         await until { store.thread.first?.threadId == c.id }

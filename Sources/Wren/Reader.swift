@@ -285,9 +285,7 @@ struct MessageView: View {
     /// The safety banners, the private-link card, and what an action just did.
     @ViewBuilder
     private var safetyBlock: some View {
-        if let safety = store.safety(of: email, in: windowPlace) {
-            SafetyBanners(safety: safety, address: sender?.email ?? "")
-        }
+        SafetyBanners(safety: store.safety(of: email, in: windowPlace), address: sender?.email ?? "", code: email.code)
         if let link = email.privateLink, store.showsPrivateLink(email, in: windowPlace) {
             PrivateLinkCard(email: email, link: link, choice: $senderChoice)
         }

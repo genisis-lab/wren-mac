@@ -23,19 +23,27 @@ private struct SafetyNotice: View {
     }
 }
 
-/// The banners the web shows above a message body, from `MessageSafety`.
+/// The banners the web shows above a message body, from `MessageSafety` (nil on a server without those details),
+/// and the one-time code found in the message, in the web's order.
 struct SafetyBanners: View {
-    let safety: MessageSafety
+    let safety: MessageSafety?
     let address: String
+    let code: String?
 
     var body: some View {
-        if safety.spoofed {
+        if safety?.spoofed == true {
             SafetyNotice(title: MessageSafety.spoofTitle, text: MessageSafety.spoofText(address: address), color: .red)
         }
-        if let reason = safety.spamReason {
+        if let code, !code.isEmpty {
+            HStack(spacing: 6) {
+                Text("Code in this message:").font(.callout).foregroundStyle(.secondary)
+                CodeChip(code: code)
+            }
+        }
+        if let reason = safety?.spamReason {
             SafetyNotice(title: MessageSafety.spamTitle, text: reason, color: .orange)
         }
-        if safety.unverified {
+        if safety?.unverified == true {
             SafetyNotice(title: nil, text: MessageSafety.unverifiedText, color: .orange)
         }
     }
