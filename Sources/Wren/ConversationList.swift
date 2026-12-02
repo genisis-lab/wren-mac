@@ -43,7 +43,7 @@ struct ConversationList: View {
                 EmptyListView()
             }
         }
-        .safeAreaInset(edge: .top, spacing: 0) { SelectAllBar() }
+        .safeAreaInset(edge: .top, spacing: 0) { ListHeader() }
         .navigationTitle(store.mailbox(store.selectedMailbox)?.name ?? "Wren")
         .navigationSubtitle(subtitle)
         .toolbar {
@@ -92,7 +92,7 @@ struct ConversationList: View {
 
 /// The bar above the list once every loaded row is selected and the list has more, as on the web: it offers every
 /// conversation the list finds, then says they're all selected, with a way to clear that.
-private struct SelectAllBar: View {
+struct SelectAllBar: View {
     @Environment(MailStore.self) private var store
 
     var body: some View {
@@ -314,7 +314,7 @@ struct ConversationRow: View {
                     RowMarkers(look: look, hasAttachment: email.hasAttachment == true)
                     RowDate(date: look.sends ?? email.receivedAt, wakes: look.wakes)
                 }
-                RowSubject(look: look, quiet: quiet, subject: conversation.snippet?.subject.map(highlighted) ?? AttributedString(subject))
+                RowSubject(look: look, quiet: quiet, subject: conversation.snippet?.subject.map(highlighted) ?? AttributedString(subject), email: email)
                 Text(conversation.snippet?.preview.map(highlighted) ?? AttributedString(email.preview ?? ""))
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
@@ -355,6 +355,8 @@ struct ConversationRow: View {
         if summary.count > 1 { parts.append("\(summary.count) messages") }
         if email.hasAttachment == true { parts.append("Has attachments") }
         if look.inboxChip { parts.append("In Inbox") }
+        if email.nudged == true { parts.append(email.receivedAt.map { "No reply, sent \(snoozedText($0))" } ?? "No reply") }
+        if let code = email.code, !code.isEmpty { parts.append("Code \(code)") }
         if !look.labels.isEmpty { parts.append("Labels " + look.labels.joined(separator: ", ")) }
         if let place = look.place { parts.append("In \(place)") }
         parts.append(look.wakes.map { "Comes back \(snoozedText($0))" } ?? look.sends.map { "Goes out \(ListDate.short($0))" } ?? ListDate.short(email.receivedAt))
@@ -401,6 +403,7 @@ private struct RowSubject: View {
     let look: RowLook
     let quiet: Bool
     let subject: AttributedString
+    let email: Email
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 4) {
@@ -410,6 +413,7 @@ private struct RowSubject: View {
                 .font(.subheadline.weight(look.summary.unread ? .semibold : .regular))
                 .foregroundStyle(quiet ? HierarchicalShapeStyle.secondary : .primary)
                 .lineLimit(1)
+            RowExtras(email: email)
         }
     }
 }
@@ -503,6 +507,7 @@ struct MessageActions: View {
         if store.canSnooze(ids) {
             Menu("Snooze") { SnoozeChoices(store: store, ids: ids) }
         }
+        if store.offersMoveToTab { MoveToTabMenu(ids: ids) }
         if let ref = store.selectedMailbox, ref != .allInboxes {
             Menu("Labels") {
                 ForEach(store.labels(in: ref)) { label in
@@ -555,6 +560,8 @@ private struct EmptyListView: View {
             ContentUnavailableView.search(text: store.search)
         } else if store.unreadOnly {
             ContentUnavailableView("No Unread Messages", systemImage: "tray")
+        } else if let tab = store.shownInboxTab {
+            EmptyTabView(tab: tab)
         } else if let box = store.mailbox(store.selectedMailbox) {
             let empty = EmptyList.text(role: box.role, allInboxes: store.selectedMailbox == .allInboxes)
             ContentUnavailableView(empty.title, systemImage: MailboxRow.icon(for: box), description: empty.message.map { Text($0) })
