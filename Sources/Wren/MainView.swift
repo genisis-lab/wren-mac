@@ -23,6 +23,7 @@ struct MainView: View {
             Text(store.mailbox(store.selectedMailbox)?.name ?? "This Mailbox").tag(MailStore.SearchScope.mailbox)
         }
         .onAppear { store.undoManager = undoManager }
+        .modifier(KeyShortcutsHost())
         .sheet(item: $store.labelEditor) { LabelSheet(edit: $0) }
         .confirmationDialog(
             "Delete the label “\(store.mailbox(store.confirmingDeleteLabel)?.name ?? "")”?",
