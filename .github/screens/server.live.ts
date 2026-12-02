@@ -119,6 +119,35 @@ it('serves Wren with sample mail', async () => {
   } catch (err) {
     console.log('No mail for a newer Wren:', err);
   }
+  // Wren's other pages (contacts, calendar, packages, subscriptions, filters, aliases, saved searches): a package on
+  // its way, newsletters with an unsubscribe link, two events, a group, a saved search, a filter, a blocked sender and
+  // a sign-up address. Each is skipped on a server without it.
+  try {
+    const uid = get<{ id: number }>('SELECT id FROM users WHERE email = ?', ['admin@wren.test'])!.id;
+    await mail({ from: { address: 'orders@shoes.example', name: 'Shoe Shop' }, subject: 'Your order has shipped', date: at(1, 11), text: 'Your running shoes are on the way with UPS. Tracking number 1Z999AA10123456784.' });
+    const shipped = get<{ id: number }>('SELECT id FROM messages WHERE user_id = ? AND subject = ?', [uid, 'Your order has shipped'])!.id;
+    const today = Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), new Date().getUTCDate());
+    const parcel = { site: 'shoes.example', scope: 'shoes.example', status: 'in_transit', eta: today + 2 * day, merchant: 'Shoe Shop', carrier: 'ups', tracking: '1Z999AA10123456784', order: 'SS-1042', item: 'Trail running shoes', items: 1 };
+    run('UPDATE messages SET parcel = ? WHERE id = ?', [JSON.stringify(parcel), shipped]);
+    run("UPDATE messages SET list_unsubscribe = '<mailto:leave@news.example>' WHERE user_id = ? AND subject IN ('Your spring catalogue', 'This week: variable fonts, explained')", [uid]);
+  } catch (err) {
+    console.log('No package or subscriptions:', err);
+  }
+  {
+    const seed = async (what: string, path: string, data: unknown) => {
+      const r = await h.call('POST', path, data);
+      if (r.status >= 300) console.log(`No ${what}:`, JSON.stringify(r.body));
+    };
+    const hour = 3_600_000;
+    const today = Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), new Date().getUTCDate());
+    await seed('event', '/api/calendar/events', { title: 'Planning review', start: today + 2 * day + 14 * hour, end: today + 2 * day + 15 * hour, location: 'Room 4' });
+    await seed('event', '/api/calendar/events', { title: 'Team offsite', allDay: true, start: today + 9 * day, end: today + 11 * day });
+    await seed('group', '/api/contacts/groups', { name: 'Team', members: [{ address: 'grace@example.com', name: 'Grace Hopper' }, { address: 'maria@example.net', name: 'Maria Lopez' }] });
+    await seed('saved search', '/api/me/saved-searches', { name: 'With attachments', query: 'has:attachment' });
+    await seed('filter', '/api/filters', { criteria: { from: 'news@' }, actions: { skipInbox: true, markRead: true } });
+    await seed('blocked sender', '/api/blocked', { pattern: '@lucky-draw.example' });
+    await seed('sign-up address', '/api/me/aliases/throwaway', { label: 'shoe-shop', description: 'Signed up for the newsletter' });
+  }
   // Nearly full, so the storage warning shows.
   const used = get<{ used_bytes: number }>('SELECT used_bytes FROM users WHERE email = ?', ['admin@wren.test'])!.used_bytes;
   run('UPDATE users SET quota_bytes = ? WHERE email = ?', [Math.ceil(used / 0.93), 'admin@wren.test']);

@@ -7,6 +7,7 @@ import WrenKit
 /// signs in to a test server, walks through the app's screens and saves each window as a PNG.
 struct Demo: ViewModifier {
     @Environment(\.openSettings) private var openSettings
+    @Environment(\.openWindow) private var openWindow
     private let env = ProcessInfo.processInfo.environment
     private var store: MailStore { .shared }
     @MainActor private static var started = false
@@ -153,6 +154,7 @@ struct Demo: ViewModifier {
         await newFeatures(dir)
         await webParity(dir)
         await newerWren(dir)
+        await pages(dir)
         await richMail(dir)
 
         // A second sign-in: All Inboxes, and its own mailboxes in the sidebar.
@@ -164,7 +166,7 @@ struct Demo: ViewModifier {
             await shoot("10-all-inboxes", in: dir)
         }
 
-        for tab in ["general", "account", "signatures", "vacation", "viewing", "encryption", "replies"] {
+        for tab in ["general", "account", "signatures", "vacation", "viewing", "encryption", "replies", "filters", "aliases"] {
             UserDefaults.standard.set(tab, forKey: "settingsTab")
             openSettings()
             await wait(2)
@@ -248,6 +250,35 @@ struct Demo: ViewModifier {
             await shoot("private-link", in: dir)
         }
         await store.saveInboxTabs(false)
+        await backToInbox(inbox)
+    }
+
+    /// Wren's other pages as windows (each closed after its shot), a package's card above its conversation, and a
+    /// saved search from the sidebar.
+    private func pages(_ dir: URL) async {
+        guard let inbox = store.inboxes.first, let login = store.login(inbox.login), login.personal?.has(Feature.contacts) == true
+        else { return log("no pages: the server lists no contacts feature") }
+        for id in ["contacts", "calendar", "packages", "subscriptions"] {
+            let before = Set(NSApp.windows.filter(\.isVisible).map(\.windowNumber))
+            openWindow(id: id)
+            await until { NSApp.windows.contains { $0.isVisible && !before.contains($0.windowNumber) } }
+            await wait(3)
+            await shoot("page-\(id)", in: dir)
+            NSApp.windows.filter { $0.isVisible && !before.contains($0.windowNumber) }.forEach { $0.close() }
+            await wait(1)
+        }
+        await backToInbox(inbox)
+        await select { $0.email.subject?.contains("has shipped") == true }
+        await shoot("package-card", in: dir)
+        await SavedSearches.shared.loadIfNeeded(store)
+        if let search = SavedSearches.shared.searches.first {
+            SavedSearches.shared.run(search, in: store)
+            await until { !store.isLoading }
+            await wait(2.5)
+            await shoot("saved-search", in: dir)
+            store.search = ""
+            await wait(1)
+        }
         await backToInbox(inbox)
     }
 
