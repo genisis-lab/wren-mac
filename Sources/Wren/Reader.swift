@@ -13,7 +13,8 @@ struct ReaderPane: View {
             switch store.selectedThreads.count {
             case 0: ContentUnavailableView("No Message Selected", systemImage: "envelope")
             case 1: ConversationView().id(store.threadId)
-            default: ContentUnavailableView("\(store.selectedThreads.count) Conversations Selected", systemImage: "tray.full")
+            // After "Select all", every conversation the list finds.
+            default: ContentUnavailableView("\(selectedCount.formatted()) Conversations Selected", systemImage: "tray.full")
             }
         }
         .task(id: store.selectedThreads) {
@@ -22,6 +23,9 @@ struct ReaderPane: View {
         .focusedSceneValue(\.printable, store.selectedThreads.count == 1 && !store.thread.isEmpty ? Printable(emails: store.thread) : nil)
         .toolbar { actions }
     }
+
+    /// How many conversations are selected: after "Select all", every one the list finds.
+    private var selectedCount: Int { store.selectsAll ? store.total : store.selectedThreads.count }
 
     private func compose(_ draft: Draft?) {
         if let draft { openWindow(id: "compose", value: draft) }
@@ -47,8 +51,8 @@ struct ReaderPane: View {
                     .help("Archive")
                     .disabled(none || ["drafts", "sent", "scheduled"].contains(role))
             }
-            Button { act { await $0.trash($1) } } label: { Label(role == "trash" ? "Delete Forever" : "Trash", systemImage: "trash") }
-                .help(role == "trash" ? "Delete Forever" : "Move to Trash")
+            Button { act { await $0.trash($1) } } label: { Label(store.deletesForever ? "Delete Forever" : "Trash", systemImage: "trash") }
+                .help(store.deletesForever ? "Delete Forever" : "Move to Trash")
                 .disabled(none || role == "scheduled")
             Button { act { await $0.junk($1) } } label: { Label(role == "junk" ? "Not Junk" : "Junk", systemImage: role == "junk" ? "tray.and.arrow.up" : "xmark.bin") }
                 .help(role == "junk" ? "Not Junk" : "Move to Junk")
@@ -84,6 +88,8 @@ struct ReaderPane: View {
             .help("Snooze")
             .disabled(none || !store.canSnooze(store.selectedThreads))
         }
+        // Last, so it sits by the search field at the toolbar's end.
+        ToolbarItem { SearchOptionsButton() }
     }
 }
 

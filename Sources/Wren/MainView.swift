@@ -43,7 +43,7 @@ struct MainView: View {
             Text(store.alert ?? "")
         }
         .confirmationDialog(
-            "Delete these conversations forever?",
+            deleteTitle,
             isPresented: Binding(get: { store.confirmingDelete != nil }, set: { if !$0 { store.confirmingDelete = nil } }),
             titleVisibility: .visible,
             presenting: store.confirmingDelete
@@ -64,6 +64,11 @@ struct MainView: View {
         } message: { _ in
             Text("You can’t undo this.")
         }
+    }
+
+    /// Delete Forever's question: for every conversation the list finds, after "Select all", it says how many.
+    private var deleteTitle: String {
+        store.deletingAll ? "Delete all \(store.total.formatted()) conversations forever?" : "Delete these conversations forever?"
     }
 }
 

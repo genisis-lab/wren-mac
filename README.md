@@ -17,8 +17,14 @@ mail apps have to be turned on in Wren (Admin → Settings & policies → Securi
   (even after quitting). So is a message you send offline, as on the web: the sidebar says how many are
   waiting, and one Wren then refuses is left in Drafts with a note. Encrypting needs everyone's keys from
   Wren, so offline the message window asks you to send an encrypted message once you're back online
-- Conversations, search as you type with the matching words marked (in the mailbox you're looking at,
-  or All Mailboxes), and a reader that folds older messages
+- Conversations, and a reader that folds older messages. Search as you type with the matching words
+  marked, in the web's words (from:, to:, subject:, label:, in:, is:, has:attachment, before:, after:,
+  older_than:, newer_than:, larger:, smaller:, "quoted words", and -word to leave a word out): all mail
+  but Trash and Spam (in:anywhere looks there too), or just the mailbox you're looking at. Search
+  Options (the sliders by the search field) writes a search for you
+- Select from the Mailbox menu: All, None, Read, Unread, Starred or Unstarred. With every loaded
+  conversation selected, the bar above the list selects every one in the mailbox or search, and actions
+  then change them all on the server (Delete Forever still asks first)
 - Rows as on the web: the last three people in the conversation ("me" for you, bold when they wrote
   something unread), stars and Important, "Draft", the Inbox and up to three labels, the account in All
   Inboxes and when snoozed mail comes back; in dark mode unread rows sit on a lighter band

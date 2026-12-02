@@ -258,7 +258,7 @@ final class WrenKitTests: XCTestCase {
         let session = try await client.connect()
         XCTAssertEqual(session.mailAccounts.map(\.id), ["u1", "u2"])
         XCTAssertEqual(session.mailAccounts.map(\.canSnooze), [true, false])
-        let page = try await client.conversations(account: "u1", mailbox: "inbox", search: " lunch ", limit: 50)
+        let page = try await client.conversations(account: "u1", mailbox: "inbox", search: SearchQuery(" lunch ", mailboxes: []).filter, limit: 50)
         XCTAssertEqual(page.total, 7)
         XCTAssertEqual(page.list.first?.count, 2)
         XCTAssertEqual(page.list.first?.email.receivedAt, Date(timeIntervalSince1970: 1_793_007_000))

@@ -27,10 +27,10 @@ final class LiveServerTests: XCTestCase {
         XCTAssertNotNil(email.html)
         XCTAssertFalse(email.text.isEmpty)
         XCTAssertTrue(email.isUnread)
-        let found = try await client.conversations(account: account, mailbox: inbox, search: email.subject ?? "", limit: 50)
+        let found = try await client.conversations(account: account, mailbox: inbox, search: SearchQuery(email.subject ?? "", mailboxes: []).filter, limit: 50)
         XCTAssertTrue(found.list.contains { $0.id == conversation.id })
         let words = (email.subject ?? "").split(separator: " ").first.map(String.init) ?? ""
-        let marked = try await client.conversations(account: account, mailbox: inbox, search: words, limit: 50).list.first { $0.id == conversation.id }
+        let marked = try await client.conversations(account: account, mailbox: inbox, search: ["text": .string(words)], limit: 50).list.first { $0.id == conversation.id }
         XCTAssertTrue(marked?.snippet?.subject?.contains("<mark>") == true, "\(String(describing: marked?.snippet))")
         for file in email.attachments ?? [] {
             let data = try await client.download(file, account: account)

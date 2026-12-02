@@ -88,7 +88,7 @@ final class MailViewTests: XCTestCase {
     }
 
     func testSearchingAllMailLeavesTrashAndSpamOutWithNot() {
-        let filter = JMAPClient.listFilter(mailbox: nil, excluding: ["trash", "junk"], words: "lunch")
+        let filter = JMAPClient.listFilter(mailbox: nil, excluding: ["trash", "junk"], search: ["text": "lunch"])
         XCTAssertEqual(filter, ["operator": "AND", "conditions": [
             ["text": "lunch"],
             ["operator": "NOT", "conditions": [["inMailbox": "trash"], ["inMailbox": "junk"]]],

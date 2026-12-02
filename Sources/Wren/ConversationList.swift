@@ -43,6 +43,7 @@ struct ConversationList: View {
                 EmptyListView()
             }
         }
+        .safeAreaInset(edge: .top, spacing: 0) { SelectAllBar() }
         .navigationTitle(store.mailbox(store.selectedMailbox)?.name ?? "Wren")
         .navigationSubtitle(subtitle)
         .toolbar {
@@ -77,11 +78,58 @@ struct ConversationList: View {
     }
 
     private var subtitle: String {
-        if !store.search.isEmpty { return store.total == 1 ? "1 result" : "\(store.total.formatted()) results" }
+        if !store.search.isEmpty {
+            let found = store.total == 1 ? "1 result" : "\(store.total.formatted()) results"
+            // Words Wren can't search by aren't searched for, so it says so.
+            return store.unsearchable.isEmpty ? found : "\(found) · Can’t search by \(store.unsearchable.joined(separator: ", "))"
+        }
         let unread = store.mailbox(store.selectedMailbox)?.unreadThreads ?? 0
         if store.unreadOnly { return store.total == 1 ? "1 unread conversation" : "\(store.total.formatted()) unread conversations" }
         let all = store.total == 1 ? "1 conversation" : "\(store.total.formatted()) conversations"
         return unread > 0 && store.currentRole != "drafts" ? "\(all), \(unread.formatted()) unread" : all
+    }
+}
+
+/// The bar above the list once every loaded row is selected and the list has more, as on the web: it offers every
+/// conversation the list finds, then says they're all selected, with a way to clear that.
+private struct SelectAllBar: View {
+    @Environment(MailStore.self) private var store
+
+    var body: some View {
+        // Always there (empty when there's nothing to offer), so it sees each change of the selection.
+        VStack(spacing: 0) {
+            if store.offersSelectAll {
+                VStack(spacing: 2) {
+                    Text(message)
+                    Button(choice) {
+                        if store.selectsAll { store.clearSelection() } else { store.selectAll() }
+                    }
+                    .buttonStyle(.link)
+                }
+                .font(.callout)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity)
+                .padding(8)
+                .background(.bar)
+                Divider()
+            }
+        }
+        .onChange(of: store.selectedThreads) { store.selectionChanged() }
+    }
+
+    /// The list's name, or for a search the web's "Search results".
+    private var title: String {
+        store.search.trimmingCharacters(in: .whitespaces).isEmpty ? store.mailbox(store.selectedMailbox)?.name ?? "This Mailbox" : "Search results"
+    }
+
+    private var message: String {
+        store.selectsAll
+            ? "All \(store.total.formatted()) conversations in \(title) are selected."
+            : "All \(store.conversations.count.formatted()) conversations on this page are selected."
+    }
+
+    private var choice: String {
+        store.selectsAll ? "Clear selection" : "Select all \(store.total.formatted()) conversations in \(title)"
     }
 }
 
@@ -142,7 +190,7 @@ private struct RowActions: ViewModifier {
                     if store.canMoveToInbox { await store.moveToInbox([id]) } else { await store.archive([id]) }
                 }
             }
-            .accessibilityAction(named: store.currentRole == "trash" ? "Delete Forever" : "Move to Trash") {
+            .accessibilityAction(named: store.deletesForever ? "Delete Forever" : "Move to Trash") {
                 Task { await store.trash([id]) }
             }
             .accessibilityAction(named: "Open in New Window") { store.openInWindow(id) }
@@ -483,7 +531,7 @@ private struct MoveActions: View {
         if !["archive", "drafts", "sent"].contains(role) {
             Button("Archive") { Task { await store.archive(ids) } }
         }
-        Button(role == "trash" ? "Delete Forever…" : "Move to Trash") { Task { await store.trash(ids) } }
+        Button(store.deletesForever ? "Delete Forever…" : "Move to Trash") { Task { await store.trash(ids) } }
         if !["drafts", "sent"].contains(role) {
             Button(role == "junk" ? "Not Junk" : "Move to Junk") { Task { await store.junk(ids) } }
         }

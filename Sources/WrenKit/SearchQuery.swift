@@ -182,14 +182,17 @@ public struct SearchFields: Sendable, Equatable {
 
     /// What a search already says, to start the panel from it.
     public init(parsing query: String) {
+        let tokens = SearchQuery.tokens(query)
         func value(_ key: String) -> String {
-            SearchQuery.tokens(query).first { $0.key == key && !$0.negate }?.value ?? ""
+            tokens.first { $0.key == key && !$0.negate }?.value ?? ""
         }
         from = value("from")
         to = value("to")
         subject = value("subject")
-        folder = value("in")
-        let tokens = SearchQuery.tokens(query)
+        // in:all is another name for in:anywhere; a place the panel doesn't offer (in:snoozed) shows as All Mail.
+        let place = value("in").lowercased()
+        let named = place == "all" ? "anywhere" : place
+        folder = Self.places.contains(where: { $0.value == named }) ? named : ""
         hasAttachment = tokens.contains { $0.key == "has" && $0.value.lowercased().hasPrefix("attachment") && !$0.negate }
         if let span = tokens.first(where: { $0.key == "newer_than" && !$0.negate })?.value, Self.spans.contains(where: { $0.value == span }) { within = span }
         words = tokens.filter { $0.key == nil && !$0.negate }.map { $0.value.contains(" ") ? "\"\($0.value)\"" : $0.value }.joined(separator: " ")
@@ -212,10 +215,33 @@ public struct SearchFields: Sendable, Equatable {
         return parts.joined(separator: " ")
     }
 
+    /// One of the panel's choices: what it says, and what it puts in the search.
+    public struct Choice: Hashable, Sendable {
+        public var title: String
+        public var value: String
+
+        public init(_ title: String, _ value: String) {
+            self.title = title
+            self.value = value
+        }
+    }
+
     /// The panel's choices, as the web's.
-    public static let spans: [(title: String, value: String)] = [("Any Time", ""), ("1 Day", "1d"), ("1 Week", "7d"), ("1 Month", "1m"), ("6 Months", "6m"), ("1 Year", "1y")]
-    public static let places: [(title: String, value: String)] = [
-        ("All Mail", ""), ("Inbox", "inbox"), ("Sent", "sent"), ("Drafts", "drafts"), ("Archive", "archive"), ("Spam", "spam"), ("Trash", "trash"),
-        ("Mail, Spam and Trash", "anywhere"),
+    public static let spans = [Choice("Any Time", ""), Choice("1 Day", "1d"), Choice("1 Week", "7d"), Choice("1 Month", "1m"), Choice("6 Months", "6m"), Choice("1 Year", "1y")]
+    public static let places = [
+        Choice("All Mail", ""), Choice("Inbox", "inbox"), Choice("Sent", "sent"), Choice("Drafts", "drafts"), Choice("Archive", "archive"),
+        Choice("Spam", "spam"), Choice("Trash", "trash"), Choice("Mail, Spam and Trash", "anywhere"),
     ]
+}
+
+extension Conversation {
+    /// Whether every word typed is in the row's subject or among its recipients: how Scheduled, which isn't a search
+    /// on the server, is searched.
+    public func matches(_ text: String) -> Bool {
+        let recipients = (email.to ?? []) + (email.cc ?? []) + (email.bcc ?? [])
+        let places = [email.subject ?? ""] + recipients.flatMap { [$0.name ?? "", $0.email] }
+        return text.split(whereSeparator: \.isWhitespace).allSatisfy { word in
+            places.contains { $0.range(of: word, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
+        }
+    }
 }
