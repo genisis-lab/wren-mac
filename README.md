@@ -108,7 +108,7 @@ mail apps have to be turned on in Wren (Admin → Settings & policies → Securi
   also from Spotlight and Siri
 - Updates itself (Wren → Check for Updates…, and hourly automatic checks), from this
   repository's releases
-- Mail's keyboard shortcuts (⌘N, ⌘R, ⇧⌘R, ⇧⌘F, ⇧⌘D, ⌃⌘A, ⇧⌘U, ⇧⌘L, ⇧⌘J, ⇧⌘N)
+- The web's one-key shortcuts (j, k, e, c, g then i, ...; Help → Keyboard Shortcuts…, off in Settings) and Mail's keyboard shortcuts (⌘N, ⌘R, ⇧⌘R, ⇧⌘F, ⇧⌘D, ⌃⌘A, ⇧⌘U, ⇧⌘L, ⇧⌘J, ⇧⌘N)
 
 ## Privacy and security
 

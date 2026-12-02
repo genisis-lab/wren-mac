@@ -38,6 +38,7 @@ struct GeneralSettings: View {
     @AppStorage("warnBeforeSending") private var warnBeforeSending = true
     @AppStorage("notifyNewMail") private var notifyNewMail = true
     @AppStorage("notificationSound") private var notificationSound = true
+    @AppStorage("keyboardShortcuts") private var keyboardShortcuts = true
     /// The sign-in new messages are from while All Inboxes is shown ("" for the first).
     @AppStorage("defaultLogin") private var defaultLogin = ""
     private let updates = Updates.shared
@@ -110,6 +111,12 @@ struct GeneralSettings: View {
                     .foregroundStyle(.secondary)
                 Button("Check for Updates…") { updates.check() }
                     .disabled(!updates.canCheck)
+            }
+            Section("Keyboard") {
+                Toggle("Keyboard shortcuts", isOn: $keyboardShortcuts)
+                Text("One-key shortcuts in the main window, such as j and k, e to archive and c to write. Press ? for the list.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
         }
         .formStyle(.grouped)

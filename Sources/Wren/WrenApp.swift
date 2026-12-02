@@ -181,6 +181,14 @@ struct MailCommands: Commands {
             }
         }
         CommandGroup(replacing: .printItem) { PrintCommand(store: store) }
+        CommandGroup(after: .help) {
+            Button("Keyboard Shortcuts…") {
+                store.showingShortcuts = true
+                openWindow(id: "main")
+                NSApp.activate()
+            }
+            .disabled(!signedIn)
+        }
         // There's no Format menu, so Insert Picture… goes under Edit.
         CommandGroup(after: .pasteboard) {
             Divider()

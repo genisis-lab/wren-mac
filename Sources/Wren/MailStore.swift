@@ -183,6 +183,9 @@ final class MailStore {
     private(set) var pendingSend: PendingSend?
     /// The Scheduled Messages sheet is open.
     var showingScheduled = false
+    /// The keyboard shortcuts sheet (Help, or ? in the main window), and how many times "/" asked for the search field.
+    var showingShortcuts = false
+    var searchFocusRequests = 0
     /// Conversations waiting for a time from Snooze's Pick Date & Time….
     var pickingSnooze: Set<String>?
 
@@ -959,6 +962,15 @@ final class MailStore {
         }
         if let openWindow { openWindow(id: "main") }
         NSApp.activate()
+    }
+
+    /// A view of the sidebar (Starred, All Mail) in the account being shown, or the first sign-in's own.
+    func select(view: MailView) {
+        if let ref = selectedMailbox, ref != .allInboxes, login(ref.login)?.accounts.first(where: { $0.id == ref.account })?.canSend != false {
+            selectedMailbox = MailboxRef(login: ref.login, account: ref.account, mailbox: view.id)
+        } else if let login = logins.first, let personal = login.personal {
+            selectedMailbox = MailboxRef(login: login.id, account: personal.id, mailbox: view.id)
+        }
     }
 
     // MARK: Changing mail
