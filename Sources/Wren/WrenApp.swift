@@ -175,6 +175,9 @@ struct MailCommands: Commands {
             Button("Open in New Window") { if let id = selection.first { store.openInWindow(id) } }
                 .keyboardShortcut("o")
                 .disabled(selection.count != 1)
+            Divider()
+            Button("Import Mailbox…") { store.beginImport() }
+                .disabled(!signedIn)
         }
         CommandGroup(after: .appSettings) {
             if store.logins.contains(where: { $0.adminRole != nil }) {
@@ -223,6 +226,8 @@ struct MailCommands: Commands {
                 else if let ref = store.inboxes.first { store.labelEditor = LabelEdit(login: ref.login, account: ref.account) }
             }
             .disabled(!signedIn)
+            Button("Export Mailbox…") { store.beginExport() }
+                .disabled(!signedIn || !store.canExport(store.selectedMailbox))
             Divider()
             // The Scheduled view, where its rows can be stopped or opened to change.
             Button("Scheduled Messages") { store.showScheduled() }

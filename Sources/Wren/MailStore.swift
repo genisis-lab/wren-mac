@@ -199,6 +199,8 @@ final class MailStore {
     /// Conversations waiting for a time from Remind Me If No Reply's By…, and ones waiting for Merge's confirmation.
     var pickingFollowUp: Set<String>?
     var confirmingMerge: Set<String>?
+    /// An import or export waiting in its sheet (see MailStore+Transfer.swift).
+    var mailTransfer: MailTransfer?
 
     @ObservationIgnored var undoManager: UndoManager?
     /// For windows opened from outside a window: mailto: links and notifications. Set by the main window.

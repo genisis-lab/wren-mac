@@ -25,6 +25,7 @@ struct MainView: View {
         .onAppear { store.undoManager = undoManager }
         .modifier(KeyShortcutsHost())
         .sheet(item: $store.labelEditor) { LabelSheet(edit: $0) }
+        .sheet(item: $store.mailTransfer) { TransferSheet(transfer: $0) }
         .confirmationDialog(
             "Delete the label “\(store.mailbox(store.confirmingDeleteLabel)?.name ?? "")”?",
             isPresented: Binding(get: { store.confirmingDeleteLabel != nil }, set: { if !$0 { store.confirmingDeleteLabel = nil } }),
@@ -320,6 +321,7 @@ struct MailboxActions: View {
         if ref != .allInboxes {
             Divider()
             Button("New Label…") { store.labelEditor = LabelEdit(login: ref.login, account: ref.account) }
+            Button("Export Mailbox…") { store.beginExport(ref) }.disabled(!store.canExport(ref))
             if let box, box.role == nil {
                 Button("Rename Label…") { store.labelEditor = LabelEdit(login: ref.login, account: ref.account, label: box.id, name: box.name) }
                 Button("Delete Label…") { store.confirmingDeleteLabel = ref }
