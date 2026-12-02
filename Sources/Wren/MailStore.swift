@@ -377,6 +377,7 @@ final class MailStore {
                     login.preferences = try? await login.client.preferences(account: personal.id)
                 }
                 await sendQueued(login)
+                connections += 1
                 guard !Task.isCancelled, self.login(login.id) === login else { return }
                 openPending()
                 // Wren sends the current state as soon as the stream opens, so this also loads everything.
@@ -844,6 +845,8 @@ final class MailStore {
 
     /// Changes made while the server couldn't be reached, oldest first; sent when it's back (also after quitting).
     private(set) var queued: [QueuedChange] = QueuedChange.load()
+    /// Goes up each time a sign-in connects to Wren, so message windows save then what they couldn't offline.
+    private(set) var connections = 0
 
     static func isOffline(_ error: Error) -> Bool {
         guard let error = error as? URLError else { return false }

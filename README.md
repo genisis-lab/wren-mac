@@ -31,8 +31,10 @@ mail apps have to be turned on in Wren (Admin → Settings & policies → Securi
   and delete labels there too
 - Compose in its own window: reply, reply all, forward (with attachments), attach files (or drop
   them on the window), put pictures in the text (paste, drop or Edit → Insert Picture…), send now or
-  later. Drafts are saved every 30 seconds while you write, and when the window closes. Your signature
-  from Wren keeps its formatting and changes with the From address
+  later. Drafts are saved as you write, as on the web: 1.5 seconds after you stop typing (the window
+  says “Saving…”, then “Draft saved”), when Wren can be reached again, and when the window closes. With
+  Encrypt on they're saved encrypted. Your signature from Wren keeps its formatting and changes with the
+  From address
 - Undo Send: a sent message waits a few seconds (Settings → General) so ⌘Z or the Undo bar can stop it.
   Mailbox → Scheduled Messages… shows everything waiting to go out, to stop or change
 - A reminder before sending without a subject, or without an attachment you mention
