@@ -149,6 +149,7 @@ struct Demo: ViewModifier {
         await shoot("16-shortcut-sent", in: dir)
         log("unread in the Inboxes: \(store.unreadInInboxes)")
         await newFeatures(dir)
+        await webParity(dir)
         await richMail(dir)
 
         // A second sign-in: All Inboxes, and its own mailboxes in the sidebar.
@@ -202,6 +203,96 @@ struct Demo: ViewModifier {
         store.labelEditor = nil
         await wait(1)
         log("queued changes: \(store.queued.count)")
+    }
+
+    /// Back to the Inbox with its list settled.
+    private func backToInbox(_ inbox: MailboxRef) async {
+        store.search = ""
+        store.searchScope = .mailbox
+        store.selectedMailbox = inbox
+        await until { store.currentRole == "inbox" && !store.conversations.isEmpty }
+        await wait(2)
+    }
+
+    /// The features built to match the web app: the list's flags and labels, the sidebar's views, quoted text folded,
+    /// HTML mail in dark mode, a misleading link, search words, Select All, the two sheets, and the formatting toolbar.
+    private func webParity(_ dir: URL) async {
+        guard let inbox = store.inboxes.first else { return }
+        await backToInbox(inbox)
+        await shoot("list-flags-labels", in: dir)
+
+        // A row selected: in dark mode the unread band must not hide the selection.
+        await select { $0.email.subject?.contains("Lunch") == true }
+        await shoot("list-selected-unread", in: dir)
+
+        // The sidebar's views, one each.
+        for view in MailView.allCases {
+            store.select(view: view)
+            await wait(3)
+            await shoot("views-\(view.rawValue)", in: dir)
+        }
+        await backToInbox(inbox)
+
+        // A reply that quotes the earlier message, folded: the "•••" button shows.
+        await select { $0.email.subject?.contains("Budget") == true }
+        await shoot("quotes-folded", in: dir)
+
+        // HTML with its own white background and fixed width (shot as it comes), and plain HTML with dark text (made dark).
+        await select { $0.email.subject?.contains("spring catalogue") == true }
+        await shoot("dark-newsletter", in: dir)
+        await select { $0.email.subject?.contains("Analytical") == true }
+        await shoot("dark-html-reply", in: dir)
+
+        // A link whose text names another site than its address.
+        await select { $0.email.subject?.contains("Confirm your statement") == true }
+        await shoot("link-mismatch", in: dir)
+
+        // A conversation with several people.
+        await select { $0.email.subject?.contains("Offsite") == true }
+        await shoot("thread-several-people", in: dir)
+
+        // Search words.
+        store.search = "from:ada has:attachment"
+        await until { !store.isLoading }
+        await wait(2.5)
+        await shoot("search-operators", in: dir)
+        store.search = ""
+        await wait(1)
+
+        // Select All: the bar above the list.
+        await backToInbox(inbox)
+        store.selectAll()
+        await wait(1.5)
+        await shoot("select-all", in: dir)
+        store.selectedThreads = []
+        await wait(1)
+
+        // The sheets.
+        store.showingShortcuts = true
+        await wait(2)
+        await shoot("keyboard-shortcuts", in: dir)
+        store.showingShortcuts = false
+        await wait(1)
+        if let c = store.conversations.first {
+            store.pickingSnooze = [c.id]
+            await wait(2)
+            await shoot("snooze-pick-date", in: dir)
+            store.pickingSnooze = nil
+            await wait(1)
+        }
+
+        // A new message with the formatting toolbar, and its draft saved after a pause.
+        if var draft = store.newDraft() {
+            draft.setHTML("<div>Notes for the <b>planning review</b>.</div>")
+            store.openWindow?(id: "compose", value: draft)
+            await wait(2)
+            await shoot("compose-formatting", in: dir)
+            await wait(6)
+            await shoot("compose-draft-saved", in: dir)
+            NSApp.windows.filter { $0.isVisible && $0.title == "New Message" }.forEach { $0.close() }
+            await wait(1)
+        }
+        // Skipped: the Search Options popover (its state is private to the view) and the "Check this link" alert (needs a click).
     }
 
     private func window(titled title: String) async -> NSWindow? {
