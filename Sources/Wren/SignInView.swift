@@ -26,6 +26,10 @@ struct SignInView: View {
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 380)
+            if let url = ServerAddress.url(from: server).flatMap({ ServerAddress.settingsURL(server: $0, tab: "security") }) {
+                Link("Make an App Password on the Web…", destination: url)
+                    .font(.callout)
+            }
 
             Form {
                 TextField("Server", text: $server, prompt: Text("mail.example.com"))

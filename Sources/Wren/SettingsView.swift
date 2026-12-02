@@ -34,7 +34,7 @@ struct SettingsView: View {
 struct GeneralSettings: View {
     @Environment(MailStore.self) private var store
     @State private var current = GeneralSettings.defaultApp
-    @AppStorage("undoSendSeconds") private var undoSendSeconds = 10
+    @AppStorage("undoSendSeconds") private var undoSendSeconds = 5
     @AppStorage("warnBeforeSending") private var warnBeforeSending = true
     @AppStorage("notifyNewMail") private var notifyNewMail = true
     @AppStorage("notificationSound") private var notificationSound = true
@@ -74,7 +74,7 @@ struct GeneralSettings: View {
                     .foregroundStyle(.secondary)
                 Toggle("Ask before sending without a subject, or without an attachment you mention", isOn: $warnBeforeSending)
                 if store.logins.count > 1 {
-                    Picker("New messages from", selection: Binding(
+                    Picker("Default Account for New Messages", selection: Binding(
                         get: { store.login(defaultLogin)?.id ?? store.logins.first?.id ?? "" },
                         set: { defaultLogin = $0 }
                     )) {
@@ -127,6 +127,10 @@ struct GeneralSettings: View {
 
 /// Each Wren sign-in, with its storage and shared mailboxes; add another or remove one.
 struct AccountSettings: View {
+    private func openWeb(_ login: Login, _ tab: String) {
+        if let url = ServerAddress.settingsURL(server: login.client.server, tab: tab) { NSWorkspace.shared.open(url) }
+    }
+
     @Environment(MailStore.self) private var store
     @Environment(\.openWindow) private var openWindow
     @State private var adding = false
@@ -164,6 +168,13 @@ struct AccountSettings: View {
                                 openWindow(id: "admin")
                             }
                         }
+                    }
+                    LabeledContent("On the Web") {
+                        Menu("Security & Forwarding…") {
+                            Button("Password, 2-Step Sign-In, Passkeys and Sessions…") { openWeb(login, "security") }
+                            Button("Forwarding and Account Deletion…") { openWeb(login, "accounts") }
+                        }
+                        .help("These stay on the web: your password, 2-step sign-in, passkeys, sessions, mail apps, forwarding and deleting your account")
                     }
                     Button("Remove Account…", role: .destructive) { removing = login }
                 }
@@ -212,8 +223,8 @@ struct OutOfOfficeSettings: View {
             } else {
                 Toggle("Send an automatic reply", isOn: $reply.isEnabled)
                 Section {
-                    dateRow("Starting", \.fromDate)
-                    dateRow("Ending", \.toDate)
+                    dateRow("First Day", \.fromDate)
+                    dateRow("Last Day", \.toDate, endOfDay: true)
                     TextField("Subject", text: Binding(get: { reply.subject ?? "" }, set: { reply.subject = $0 }), prompt: Text("Out of office"))
                     TextEditor(text: Binding(get: { reply.textBody ?? "" }, set: { reply.textBody = $0 }))
                         .font(.body)
@@ -239,13 +250,15 @@ struct OutOfOfficeSettings: View {
     }
 
     /// A date that's optional: off means "from now" or "until I turn it off".
-    private func dateRow(_ title: String, _ key: WritableKeyPath<VacationResponse, Date?>) -> some View {
-        HStack {
-            Toggle(title, isOn: Binding(get: { reply[keyPath: key] != nil }, set: { reply[keyPath: key] = $0 ? Calendar.current.startOfDay(for: .now) : nil }))
+    private func dateRow(_ title: String, _ key: WritableKeyPath<VacationResponse, Date?>, endOfDay: Bool = false) -> some View {
+        // Whole days, as on the web: the first day starts at 00:00, the last day runs to 23:59:59.
+        let day: (Date) -> Date = { endOfDay ? VacationResponse.endOfDay($0) : Calendar.current.startOfDay(for: $0) }
+        return HStack {
+            Toggle(title, isOn: Binding(get: { reply[keyPath: key] != nil }, set: { reply[keyPath: key] = $0 ? day(.now) : nil }))
                 .toggleStyle(.checkbox)
             Spacer()
             if let date = reply[keyPath: key] {
-                DatePicker(title, selection: Binding(get: { date }, set: { reply[keyPath: key] = $0 }), displayedComponents: [.date, .hourAndMinute])
+                DatePicker(title, selection: Binding(get: { date }, set: { reply[keyPath: key] = day($0) }), displayedComponents: [.date])
                     .labelsHidden()
             }
         }

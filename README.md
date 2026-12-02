@@ -47,7 +47,7 @@ mail apps have to be turned on in Wren (Admin → Settings & policies → Securi
   says “Saving…”, then “Draft saved”), when Wren can be reached again, and when the window closes. With
   Encrypt on they're saved encrypted. Your signature from Wren keeps its formatting and changes with the
   From address
-- Undo Send: a sent message waits a few seconds (Settings → General) so ⌘Z or the Undo bar can stop it.
+- Undo Send: a sent message waits 5 seconds by default (Settings → General) so ⌘Z or the Undo bar can stop it.
   Scheduled in the sidebar (or Mailbox → Scheduled Messages) shows everything waiting to go out; right-click
   to Stop Sending or Edit
 - A reminder before sending without a subject, or without an attachment you mention
@@ -64,7 +64,7 @@ mail apps have to be turned on in Wren (Admin → Settings & policies → Securi
   "Scheduled to send" with Cancel
 - Mailing-list mail has an Unsubscribe button: Wren asks the list or writes to it for you, as on the web
   (with a Wren server that has it)
-- Send as a private link that stops working after 1, 7 or 30 days, as on the web
+- Send as a private link that stops working after 1 day, 1 week or 1 month, as on the web
 - PGP, the same as Wren on the web (Settings → Encryption): restore your key from the backup you made
   in Wren, read encrypted mail (inline and PGP/MIME) and check signatures, and encrypt and sign what
   you send when Wren knows a key for everyone you write to
