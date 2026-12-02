@@ -39,6 +39,8 @@ struct ComposeView: View {
     @AppStorage("warnBeforeSending") private var warnBeforeSending = true
     /// The background saves to Drafts (sending and closing wait for one under way, so the two don't both make a draft).
     @State private var copy = DraftCopy()
+    /// What the window says about them, under its title.
+    @State private var saveState = SaveState.idle
 
     enum Field: Hashable { case to, cc, bcc, subject }
 
@@ -133,6 +135,7 @@ struct ComposeView: View {
             suggestion = 0
         }
         .navigationTitle(draft.subject.isEmpty ? "New Message" : draft.subject)
+        .navigationSubtitle(saveState.text)
         .toolbar {
             ToolbarItemGroup(placement: .navigation) {
                 Button {
@@ -213,14 +216,20 @@ struct ComposeView: View {
             if html.contains("<div class=\"wren-quote\""), !html.contains("<div class=\"wren-signature\"") { return }
             if before != after { editor.setSignature(after) }
         }
-        .task {
-            // Saved to Drafts every 30 seconds while there are changes, so a crash or a forced quit loses little.
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(30))
-                if !Task.isCancelled { await autosave() }
-            }
-        }
+        .background { autosaving }
         .onDisappear { saveOnClose() }
+    }
+
+    /// Saves to Drafts 1.5 seconds after typing stops, and again when Wren can be reached again, as on the web.
+    private var autosaving: some View {
+        Color.clear
+            .task(id: draft) {
+                if saveState == .saved, draft != saved { saveState = .idle }
+                try? await Task.sleep(for: .seconds(1.5))
+                // In a task of its own: the next change waits for a save under way rather than cutting it off.
+                if !Task.isCancelled { Task { await autosave() } }
+            }
+            .onChange(of: store.connections) { Task { await autosave() } }
     }
 
     /// Private link, Encrypt and Sign: Wren's own options, for accounts on a server that has them.
@@ -557,22 +566,40 @@ struct ComposeView: View {
         error = nil
         Task {
             while copy.saving { try? await Task.sleep(for: .milliseconds(50)) }
+            // What goes, as far as it got, to keep if Wren can't be reached.
+            var waiting: Draft?
+            var savedAs: String?
             do {
                 // With Encrypt or Sign on, what's saved and sent is the PGP text; nil if the passphrase was cancelled.
                 guard var outgoing = try await store.sealed(draft, forSending: true) else {
                     busy = false
                     return
                 }
+                waiting = outgoing
                 // Saved first, so a failed send leaves the message in Drafts instead of losing it.
-                let id = try await store.save(outgoing)
-                draft.replaces = id
-                outgoing.replaces = id
+                let copied = try await store.saveCopy(outgoing)
+                outgoing.adopt(copied)
+                waiting = outgoing
+                savedAs = copied.id
+                draft.adopt(copied)
                 saved = draft
-                try await store.send(outgoing, savedAs: id, at: date, undo: draft)
+                copy.saved = copied
+                copy.latest = draft
+                try await store.send(outgoing, savedAs: copied.id, at: date, undo: draft)
                 done = true
                 dismiss()
             } catch {
-                self.error = error.localizedDescription + (draft.replaces == nil ? "" : " The message is in Drafts.")
+                if MailStore.isOffline(error), let waiting {
+                    // As on the web: it waits on this Mac and goes as soon as Wren can be reached (the sidebar says so).
+                    store.queueSend(waiting, at: date, savedAs: savedAs)
+                    done = true
+                    dismiss()
+                } else if MailStore.isOffline(error) {
+                    // Encrypting needs everyone's keys from Wren, so it can't be done offline.
+                    self.error = "You’re offline. Encrypted messages can be sent once you’re back online."
+                } else {
+                    self.error = error.localizedDescription + (draft.replaces == nil ? "" : " The message is in Drafts.")
+                }
             }
             busy = false
         }
@@ -605,24 +632,41 @@ struct ComposeView: View {
             && d.picturesInText.isEmpty
     }
 
-    /// Changes so far into Drafts, replacing the last copy. Not with Encrypt or Sign on: sealing can ask for the
-    /// passphrase, which shouldn't pop up while you type; those are saved when the window closes.
+    /// Changes so far into Drafts, replacing the last copy, sealed as closing seals them: with Encrypt on, encrypted
+    /// for you (which needs no passphrase), never as plain text. Offline it's quiet, as on the web: the draft is
+    /// saved when the connection is back, or waits to go on Send.
     private func autosave() async {
         guard !copy.saving else { return }
         copy.saving = true
         defer { copy.saving = false }
-        while !Task.isCancelled && !done && !busy && uploading == 0 && !usesPGP && draft != saved && !Self.isBlank(draft) {
+        while !copy.closed && !done && !busy && uploading == 0 && draft != saved && !Self.isBlank(draft) {
+            saveState = .saving
             var snapshot = draft
-            guard let id = try? await store.save(snapshot) else { return }
-            copy.id = id
-            snapshot.replaces = id
-            saved = snapshot
-            draft.replaces = id
-            // If the editor changed during this write, immediately save the newer version.
+            do {
+                guard let sealed = try await store.sealed(snapshot, forSending: false) else { break }
+                let copied = try await store.saveCopy(sealed)
+                snapshot.adopt(copied)
+                copy.saved = copied
+                copy.latest = snapshot
+                saved = snapshot
+                // Its files have new ids in the new copy: the old ones went with the copy it replaced.
+                draft.adopt(copied)
+                if error?.hasPrefix(Self.notSaved) == true { error = nil }
+                // If the editor changed during this write, the newer version is saved straight after.
+                saveState = draft == saved ? .saved : .saving
+            } catch {
+                saveState = .idle
+                if !MailStore.isOffline(error) && !(error is NotConnected) { self.error = Self.notSaved + error.localizedDescription }
+                return
+            }
         }
+        if saveState == .saving { saveState = .idle }
     }
 
+    private static let notSaved = "Your draft couldn’t be saved: "
+
     private func saveOnClose() {
+        copy.closed = true
         let d = draft
         guard !done, d != saved, !Self.isBlank(d) else { return }
         let copy = copy
@@ -632,7 +676,9 @@ struct ComposeView: View {
             // A save still under way made a newer copy; this one replaces that.
             while copy.saving { try? await Task.sleep(for: .milliseconds(50)) }
             var d = d
-            if let id = copy.id { d.replaces = id }
+            if let newest = copy.saved { d.adopt(newest) }
+            // That save may have had the last changes already.
+            if d == copy.latest { return }
             do {
                 // With Encrypt on, a draft is kept encrypted for you, never as plain text.
                 guard let toSave = try await store.sealed(d, forSending: false) else { return }
@@ -677,9 +723,27 @@ struct SendCheck {
 /// the window has closed is still seen by the save on closing.
 @MainActor
 final class DraftCopy {
-    var id: String?
+    /// Its id, and the ids it gave the files and pictures.
+    var saved: SavedDraft?
+    /// What it holds, as written (before sealing), with those ids.
+    var latest: Draft?
     var saving = false
+    /// The window closed: saving in the background stops, and the save on closing does the rest.
+    var closed = false
     var deletion: Task<Void, Error>?
+}
+
+/// Saving to Drafts, said as on the web: "Saving…", then "Draft saved" until the next change.
+enum SaveState {
+    case idle, saving, saved
+
+    var text: String {
+        switch self {
+        case .idle: ""
+        case .saving: "Saving…"
+        case .saved: "Draft saved"
+        }
+    }
 }
 
 struct ScheduleSheet: View {

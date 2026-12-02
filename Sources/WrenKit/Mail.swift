@@ -257,15 +257,26 @@ extension JMAPClient {
         return done
     }
 
-    /// Save a draft into Drafts (replacing the one it was opened from) and return its new id.
-    public func save(_ draft: Draft, from identity: Identity, draftsMailbox: String) async throws -> String {
-        var args: [String: JSON] = ["accountId": .string(draft.accountId), "create": ["draft": try draft.emailObject(from: identity, draftsMailbox: draftsMailbox)]]
+    /// Save a draft into Drafts (replacing the one it was opened from). Wren gives the new draft its own copies of
+    /// the files the old one had, and deletes the old one with its copies, so the same request asks for the new
+    /// ids: carry on with `Draft.adopt`, or the next save names files that are gone.
+    public func save(_ draft: Draft, from identity: Identity, draftsMailbox: String) async throws -> SavedDraft {
+        let account = JSON.string(draft.accountId)
+        var args: [String: JSON] = ["accountId": account, "create": ["draft": try draft.emailObject(from: identity, draftsMailbox: draftsMailbox)]]
         if let old = draft.replaces { args["destroy"] = [.string(old)] }
-        let r = try await call([("Email/set", .object(args))])
+        let r = try await call([
+            ("Email/set", .object(args)),
+            // "#draft" is the id the new draft gets. A server that can't answer this still saves the draft.
+            ("Email/get", ["accountId": account, "ids": ["#draft"], "properties": ["attachments"],
+                           "bodyProperties": ["blobId", "name", "type", "size", "disposition", "cid"]]),
+        ], mayFail: [1])
         // The draft it replaces may already be gone (sent or deleted elsewhere); that's fine.
         try checkSet(r[0], ignoringMissing: true)
         guard let id = r[0]["created"]?["draft"]?["id"]?.string else { throw JMAPError.badResponse }
-        return id
+        guard let saved = r[1]["list"]?.array?.first(where: { $0["id"]?.string == id }),
+              let parts = try? (saved["attachments"] ?? []).decode([BodyPart].self)
+        else { return SavedDraft(id: id) }
+        return SavedDraft(id: id, blobIds: draft.blobIds(savedAs: parts))
     }
 
     /// Send a saved draft now, or hold it until `sendAt` (scheduled send), and file it in Sent. With `privateLinkDays`

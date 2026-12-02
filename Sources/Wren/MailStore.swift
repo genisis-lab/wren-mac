@@ -379,6 +379,8 @@ final class MailStore {
         Spotlight.forget(login: login.id)
         queued.removeAll { $0.place.login == login.id }
         QueuedChange.save(queued)
+        // Messages waiting to send go too, unless Wren turned the app password down: then they wait for signing in again.
+        if message == nil { outbox.forget(login.id) }
         logins.removeAll { $0 === login }
         save()
         undoManager?.removeAllActions()
@@ -422,6 +424,8 @@ final class MailStore {
                     login.preferences = try? await login.client.preferences(account: personal.id)
                 }
                 await sendQueued(login)
+                sendOutbox(login)
+                connections += 1
                 guard !Task.isCancelled, self.login(login.id) === login else { return }
                 openPending()
                 // Wren sends the current state as soon as the stream opens, so this also loads everything.
@@ -932,6 +936,10 @@ final class MailStore {
 
     /// Changes made while the server couldn't be reached, oldest first; sent when it's back (also after quitting).
     private(set) var queued: [QueuedChange] = QueuedChange.load()
+    /// Goes up each time a sign-in connects to Wren, so message windows save then what they couldn't offline.
+    private(set) var connections = 0
+    /// Messages sent while Wren couldn't be reached, waiting on this Mac to go out (see Outbox.swift).
+    let outbox = Outbox()
 
     static func isOffline(_ error: Error) -> Bool {
         guard let error = error as? URLError else { return false }
@@ -1498,10 +1506,16 @@ final class MailStore {
 
     /// Save into Drafts (replacing the draft it came from) and return the new draft's id.
     func save(_ draft: Draft) async throws -> String {
+        try await saveCopy(draft).id
+    }
+
+    /// Save into Drafts, replacing the draft it came from: the new draft's id, and the ids its files and pictures
+    /// have in it, which the next save must use (`Draft.adopt`).
+    func saveCopy(_ draft: Draft) async throws -> SavedDraft {
         guard let login = login(of: draft), let place = place(of: draft), let identity = identity(for: draft), let drafts = mailbox(role: "drafts", in: place) else { throw NotConnected() }
-        let id = try await login.client.save(draft, from: identity, draftsMailbox: drafts.id)
+        let saved = try await login.client.save(draft, from: identity, draftsMailbox: drafts.id)
         await refresh(login)
-        return id
+        return saved
     }
 
     /// Send a saved draft, at `date` or now. Sent now from a message window (`undo` is the message as written, to

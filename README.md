@@ -14,7 +14,9 @@ mail apps have to be turned on in Wren (Admin → Settings & policies → Securi
 - Opens with your mail showing, and shows what you've looked at when you're offline: the last list
   of each mailbox and the 150 conversations you opened most recently are kept on your Mac. What you
   move, read, star, mark as important, label or snooze offline is sent when Wren can be reached again
-  (even after quitting)
+  (even after quitting). So is a message you send offline, as on the web: the sidebar says how many are
+  waiting, and one Wren then refuses is left in Drafts with a note. Encrypting needs everyone's keys from
+  Wren, so offline the message window asks you to send an encrypted message once you're back online
 - Conversations, search as you type with the matching words marked (in the mailbox you're looking at,
   or All Mailboxes), and a reader that folds older messages
 - Rows as on the web: the last three people in the conversation ("me" for you, bold when they wrote
@@ -35,8 +37,10 @@ mail apps have to be turned on in Wren (Admin → Settings & policies → Securi
   and delete labels there too
 - Compose in its own window: reply, reply all, forward (with attachments), attach files (or drop
   them on the window), put pictures in the text (paste, drop or Edit → Insert Picture…), send now or
-  later. Drafts are saved every 30 seconds while you write, and when the window closes. Your signature
-  from Wren keeps its formatting and changes with the From address
+  later. Drafts are saved as you write, as on the web: 1.5 seconds after you stop typing (the window
+  says “Saving…”, then “Draft saved”), when Wren can be reached again, and when the window closes. With
+  Encrypt on they're saved encrypted. Your signature from Wren keeps its formatting and changes with the
+  From address
 - Undo Send: a sent message waits a few seconds (Settings → General) so ⌘Z or the Undo bar can stop it.
   Scheduled in the sidebar (or Mailbox → Scheduled Messages) shows everything waiting to go out; right-click
   to Stop Sending or Edit

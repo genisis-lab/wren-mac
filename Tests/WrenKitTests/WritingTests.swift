@@ -122,4 +122,75 @@ final class WritingTests: XCTestCase {
     func testHeadingsCodeAndStrikethroughReadWellAsText() {
         XCTAssertEqual(plainText(fromHTML: "<h2>Plan</h2><pre>let x = 1\nlet y = 2</pre><div><strike>old</strike> new</div>"), "Plan\nlet x = 1\nlet y = 2\nold new")
     }
+
+    /// Wren gives a new draft its own copy of each file the draft it replaces had, and deletes that one with its
+    /// copies. So saving asks for the new ids in the same request, and the next save names those (a third save of a
+    /// draft with a file used to fail with "upload the file first").
+    func testSavingADraftGivesItsFilesAndPicturesTheirNewIDs() async throws {
+        let client = JMAPClient(server: URL(string: "https://mail.test")!, username: "ada@wren.test", password: "wren_app", http: Mock.session)
+        nonisolated(unsafe) var calls: [JSON] = []
+        nonisolated(unsafe) var getFails = false
+        Mock.handler = { request in
+            if request.url?.path == "/jmap/session" {
+                return [
+                    "apiUrl": "https://mail.test/jmap/api", "downloadUrl": "", "uploadUrl": "", "username": "ada@wren.test",
+                    "capabilities": [Capability.core: [:], Capability.mail: [:]],
+                    "accounts": ["u1": ["name": "ada@wren.test", "isPersonal": true, "accountCapabilities": [Capability.mail: [:]]]],
+                ]
+            }
+            calls = try JSONDecoder().decode(JSON.self, from: Mock.body(of: request))["methodCalls"]?.array ?? []
+            let set: JSON = ["Email/set", ["created": ["draft": ["id": "M9", "threadId": "T9"]], "destroyed": ["M8"]], "0"]
+            if getFails { return ["methodResponses": [set, ["error", ["type": "invalidArguments"], "1"]]] }
+            // In Wren's order, by id: the file uploaded since the last save (still its own) before the new copies.
+            let attachments: JSON = [
+                ["blobId": "A20", "name": "notes.txt", "type": "text/plain", "size": 5, "disposition": "attachment"],
+                ["blobId": "A31", "name": "plan.pdf", "type": "application/pdf", "size": 2, "disposition": "attachment"],
+                ["blobId": "A32", "name": "shot.png", "type": "image/png", "size": 10, "disposition": "inline", "cid": "img-1@inline"],
+            ]
+            return ["methodResponses": [set, ["Email/get", ["list": [["id": "M9", "attachments": attachments]], "notFound": []], "1"]]]
+        }
+        var d = Draft(accountId: "u1", identityId: "I1")
+        d.replaces = "M8"
+        d.setHTML("<div>Look:</div><img src=\"cid:img-1@inline\">")
+        d.pictures = [.init(blobId: "A7", name: "shot.png", type: "image/png", size: 10, cid: "img-1@inline")]
+        d.files = [.init(blobId: "A3", name: "plan.pdf", type: "application/pdf", size: 2), .init(blobId: "A20", name: "notes.txt", type: "text/plain", size: 5)]
+        let saved = try await client.save(d, from: me, draftsMailbox: "drafts")
+        XCTAssertEqual(saved, SavedDraft(id: "M9", blobIds: ["A3": "A31", "A20": "A20", "A7": "A32"]))
+        // One request: the new draft made and the old one deleted, then the new one's files.
+        XCTAssertEqual(calls.compactMap { $0.array?.first?.string }, ["Email/set", "Email/get"])
+        XCTAssertEqual(calls.first?.array?[1]["destroy"], ["M8"])
+        XCTAssertEqual(calls.last?.array?[1]["ids"], ["#draft"])
+        XCTAssertEqual(calls.last?.array?[1]["properties"], ["attachments"])
+
+        d.adopt(saved)
+        XCTAssertEqual(d.replaces, "M9")
+        XCTAssertEqual(d.files.map(\.blobId), ["A31", "A20"])
+        XCTAssertEqual(d.pictures?.map(\.blobId), ["A32"])
+        let o = try d.emailObject(from: me, draftsMailbox: "drafts")
+        let mixed = o["bodyStructure"]?["subParts"]?.array ?? []
+        XCTAssertEqual(mixed.dropFirst().compactMap { $0["blobId"]?.string }, ["A31", "A20"])
+        XCTAssertEqual(mixed.first?["subParts"]?.array?.last?["subParts"]?.array?.last?["blobId"], "A32")
+
+        // A server that can't say still saves the draft; its files keep their ids.
+        getFails = true
+        let plain = try await client.save(d, from: me, draftsMailbox: "drafts")
+        XCTAssertEqual(plain, SavedDraft(id: "M9"))
+    }
+
+    func testSavedFilesArePairedByIDThenNameAndSizeThenPosition() {
+        var d = Draft(accountId: "u1")
+        d.files = [
+            .init(blobId: "A1", name: "a.txt", type: "text/plain", size: 1),
+            .init(blobId: "A2", name: "a.txt", type: "text/plain", size: 1),
+            .init(blobId: "A9", name: String(repeating: "n", count: 300), type: "text/plain", size: 9),
+        ]
+        // A2 was uploaded since the last save, so it's still A2, listed (by id) before A1's copy. A9's name was
+        // shortened, so it goes by position.
+        let a = { (id: String) in BodyPart(blobId: id, size: 1, name: "a.txt", type: "text/plain") }
+        let shortened = BodyPart(blobId: "B8", size: 9, name: String(repeating: "n", count: 255), type: "text/plain")
+        XCTAssertEqual(d.blobIds(savedAs: [a("A2"), a("B5"), shortened]), ["A1": "B5", "A2": "A2", "A9": "B8"])
+        // One that doesn't pair up keeps its id rather than taking another file's.
+        let picture = BodyPart(blobId: "B4", size: 4, name: "shot.png", type: "image/png", disposition: "inline", cid: "img-9@inline")
+        XCTAssertEqual(d.blobIds(savedAs: [a("A2"), a("B5"), shortened, picture]), ["A1": "B5", "A2": "A2"])
+    }
 }

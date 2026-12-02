@@ -60,13 +60,16 @@ final class LiveServerTests: XCTestCase {
         var reply = Draft.reply(to: email, all: true, account: account, identities: identities)
         reply.files.append(.init(blobId: blob.blobId, name: "hello.txt", type: blob.type, size: blob.size))
         let first = try await client.save(reply, from: me, draftsMailbox: drafts)
-        reply.replaces = first
+        reply.adopt(first)
         reply.body = "Sounds good." + reply.body
         let second = try await client.save(reply, from: me, draftsMailbox: drafts)
+        reply.adopt(second)
+        // Each save gives the file a new id (the old draft goes with its copy); the third names the second's.
+        let third = try await client.save(reply, from: me, draftsMailbox: drafts)
         let saved = try await client.conversations(account: account, mailbox: drafts, limit: 50).list.map(\.email.id)
-        XCTAssertTrue(saved.contains(second))
-        XCTAssertFalse(saved.contains(first))
-        try await client.submit(emailId: second, account: account, identity: me, recipients: reply.recipients, draftsMailbox: drafts, sentMailbox: sent)
+        XCTAssertTrue(saved.contains(third.id))
+        XCTAssertFalse(saved.contains(first.id) || saved.contains(second.id))
+        try await client.submit(emailId: third.id, account: account, identity: me, recipients: reply.recipients, draftsMailbox: drafts, sentMailbox: sent)
         let after = try await client.conversation(account: account, threadId: conversation.id)
         let mine = try XCTUnwrap(after.first { $0.mailboxIds[sent] == true })
         XCTAssertEqual(mine.subject, reply.subject)
@@ -76,11 +79,11 @@ final class LiveServerTests: XCTestCase {
         // A forward carries the original's files; a scheduled send waits in Sent
         var forward = Draft.forward(email, account: account, identities: identities)
         forward.to = "grace@example.com"
-        let fwd = try await client.save(forward, from: me, draftsMailbox: drafts)
+        let fwd = try await client.save(forward, from: me, draftsMailbox: drafts).id
         try await client.submit(emailId: fwd, account: account, identity: me, recipients: forward.recipients, draftsMailbox: drafts, sentMailbox: sent)
         var later = Draft.new(account: account, identity: me, to: user)
         later.subject = "Later"
-        let held = try await client.save(later, from: me, draftsMailbox: drafts)
+        let held = try await client.save(later, from: me, draftsMailbox: drafts).id
         try await client.submit(emailId: held, account: account, identity: me, recipients: later.recipients, sendAt: Date().addingTimeInterval(86_400), draftsMailbox: drafts, sentMailbox: sent)
         let outbox = try await client.conversations(account: account, mailbox: sent, limit: 50).list
         XCTAssertTrue(outbox.contains { $0.email.subject == "Later" })
