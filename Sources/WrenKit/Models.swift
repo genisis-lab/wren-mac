@@ -323,6 +323,16 @@ public enum Feature {
     public static let savedReplies = "savedReplies"
     public static let settings = "settings"
     public static let vacationContactsOnly = "vacationContactsOnly"
+    // The web pages the Mac has its own windows for (your own account only).
+    public static let contacts = "contacts"
+    public static let calendar = "calendar"
+    public static let packages = "packages"
+    public static let subscriptions = "subscriptions"
+    public static let filters = "filters"
+    public static let blocked = "blocked"
+    public static let pgpKeys = "pgpKeys"
+    public static let aliases = "aliases"
+    public static let savedSearches = "savedSearches"
 
     /// What the list asks for of each message, beyond `listProperties`.
     public static func listProperties(_ features: Set<String>) -> [String] {
