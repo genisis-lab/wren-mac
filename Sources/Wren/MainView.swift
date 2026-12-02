@@ -38,6 +38,7 @@ struct MainView: View {
         }
         .sheet(isPresented: $store.showingScheduled) { ScheduledView() }
         .modifier(SnoozePicker())
+        .modifier(ThreadActionSheets())
         .alert("Something went wrong", isPresented: Binding(get: { store.alert != nil }, set: { if !$0 { store.alert = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -215,6 +216,11 @@ struct UndoSendBar: View {
                     .truncationMode(.middle)
                     .help(pending.draft.subject.isEmpty ? "No Subject" : pending.draft.subject)
                 Spacer(minLength: 0)
+                if store.canSendNow(pending) {
+                    Button("Send Now") { Task { await store.sendNow(pending) } }
+                        .controlSize(.small)
+                        .fixedSize()
+                }
                 Button("Undo") { Task { await store.undoSend(pending) } }
                     .controlSize(.small)
                     .fixedSize()
@@ -316,6 +322,7 @@ struct MailboxActions: View {
             if let box, box.role == nil {
                 Button("Rename Label…") { store.labelEditor = LabelEdit(login: ref.login, account: ref.account, label: box.id, name: box.name) }
                 Button("Delete Label…") { store.confirmingDeleteLabel = ref }
+                if store.offersLabelColor(ref) { LabelColorMenu(ref: ref, current: box.color) }
             }
         }
     }
@@ -326,8 +333,18 @@ struct MailboxRow: View {
 
     var body: some View {
         // The web's counts: unread conversations, all of them in Snoozed and Scheduled, the messages in Drafts (see sidebarCount).
-        Label(mailbox.name, systemImage: Self.icon(for: mailbox))
+        Label { Text(mailbox.name) } icon: { icon }
             .badge(Mailbox.countText(mailbox.sidebarCount).map { Text($0) })
+    }
+
+    /// The symbol; a label's is filled and in its colour.
+    @ViewBuilder
+    private var icon: some View {
+        if mailbox.role == nil, let color = mailbox.color {
+            Image(systemName: "tag.fill").foregroundStyle(Color(labelHex: color))
+        } else {
+            Image(systemName: Self.icon(for: mailbox))
+        }
     }
 
     /// A mailbox's or view's symbol, in the sidebar and when its list is empty.

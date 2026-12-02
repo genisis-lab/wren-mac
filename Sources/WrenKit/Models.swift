@@ -23,6 +23,8 @@ public struct Session: Decodable, Sendable {
     }
 
     public var apiUrl: String
+    /// Where senders' pictures come from (Wren's extension, newer servers): `{accountId}` and `{address}` filled in.
+    public var avatarUrl: String? { capabilities[Capability.wren]?["avatarUrl"]?.string }
     public var downloadUrl: String
     public var uploadUrl: String
     public var eventSourceUrl: String?
@@ -38,7 +40,8 @@ public struct Session: Decodable, Sendable {
                 return Account(
                     id: id, name: info.name, isPersonal: info.isPersonal, capabilities: Set(info.accountCapabilities.keys),
                     canSend: wren?["canSend"]?.bool, canUnsubscribe: wren?["unsubscribe"]?.bool,
-                    hasPreferences: wren?["preferences"]?.bool, adminRole: wren?["adminRole"]?.string
+                    hasPreferences: wren?["preferences"]?.bool, adminRole: wren?["adminRole"]?.string,
+                    features: Set(wren?["features"]?.array?.compactMap(\.string) ?? [])
                 )
             }
             .sorted { ($0.isPersonal ? 0 : 1, $0.name) < ($1.isPersonal ? 0 : 1, $1.name) }
@@ -58,10 +61,12 @@ public struct Account: Codable, Hashable, Sendable, Identifiable {
     public var hasPreferences: Bool?
     /// "owner", "admin" or "helpdesk" when this person may unlock the admin panel in the app (own account only).
     public var adminRole: String?
+    /// What else Wren shares with apps here (its extension's `features`, newer servers): see `Feature`.
+    public var features: Set<String>
 
     public init(
         id: String, name: String, isPersonal: Bool, capabilities: Set<String>, canSend: Bool? = nil, canUnsubscribe: Bool? = nil,
-        hasPreferences: Bool? = nil, adminRole: String? = nil
+        hasPreferences: Bool? = nil, adminRole: String? = nil, features: Set<String> = []
     ) {
         self.id = id
         self.name = name
@@ -70,8 +75,26 @@ public struct Account: Codable, Hashable, Sendable, Identifiable {
         self.canSend = canSend
         self.canUnsubscribe = canUnsubscribe
         self.hasPreferences = hasPreferences
+        self.features = features
         self.adminRole = adminRole
     }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        isPersonal = try c.decode(Bool.self, forKey: .isPersonal)
+        capabilities = try c.decode(Set<String>.self, forKey: .capabilities)
+        canSend = try c.decodeIfPresent(Bool.self, forKey: .canSend)
+        canUnsubscribe = try c.decodeIfPresent(Bool.self, forKey: .canUnsubscribe)
+        hasPreferences = try c.decodeIfPresent(Bool.self, forKey: .hasPreferences)
+        adminRole = try c.decodeIfPresent(String.self, forKey: .adminRole)
+        // Accounts kept on this Mac by an earlier version have none until the server is asked again.
+        features = try c.decodeIfPresent(Set<String>.self, forKey: .features) ?? []
+    }
+
+    /// Whether the server shares this with apps here (see `Feature`).
+    public func has(_ feature: String) -> Bool { features.contains(feature) }
 
     public var canSnooze: Bool { capabilities.contains(Capability.snooze) }
     /// Invitations, private links and PGP keys.
@@ -111,8 +134,13 @@ public struct Mailbox: Codable, Hashable, Sendable, Identifiable {
     /// Conversations in it, and conversations with unread mail in it (what the sidebar counts, as on the web).
     public var totalThreads: Int
     public var unreadThreads: Int
+    /// A label's colour, "#rrggbb" (Wren's extension, newer servers); nil for folders.
+    public var color: String?
 
-    public init(id: String, name: String, role: String?, sortOrder: Int, totalEmails: Int, unreadEmails: Int, totalThreads: Int = 0, unreadThreads: Int = 0) {
+    public init(
+        id: String, name: String, role: String?, sortOrder: Int, totalEmails: Int, unreadEmails: Int, totalThreads: Int = 0, unreadThreads: Int = 0,
+        color: String? = nil
+    ) {
         self.id = id
         self.name = name
         self.role = role
@@ -121,6 +149,7 @@ public struct Mailbox: Codable, Hashable, Sendable, Identifiable {
         self.unreadEmails = unreadEmails
         self.totalThreads = totalThreads
         self.unreadThreads = unreadThreads
+        self.color = color
     }
 
     public init(from decoder: Decoder) throws {
@@ -135,6 +164,7 @@ public struct Mailbox: Codable, Hashable, Sendable, Identifiable {
         // the server is asked again.
         totalThreads = try c.decodeIfPresent(Int.self, forKey: .totalThreads) ?? totalEmails
         unreadThreads = try c.decodeIfPresent(Int.self, forKey: .unreadThreads) ?? unreadEmails
+        color = try c.decodeIfPresent(String.self, forKey: .color)
     }
 }
 
@@ -206,6 +236,29 @@ public struct Email: Codable, Hashable, Sendable, Identifiable {
     public var canUnsubscribe: Bool?
     public var unsubscribed: Bool?
 
+    // Wren's extension, newer servers (each with a `Feature`; nil from a server without it).
+    /// Its remote pictures' addresses through Wren's picture proxy: original address → proxied address.
+    public var images: [String: String]?
+    /// The inbox tab it's in: "primary", "updates" or "promotions".
+    public var category: String?
+    /// Its conversation is muted; "remind me if no reply" is set on it (for when).
+    public var muted: Bool?
+    public var followUpAt: Date?
+    /// Mail you sent, back in the Inbox because nobody replied.
+    public var nudged: Bool?
+    /// A one-time code found in incoming mail.
+    public var code: String?
+    /// What Wren knows about where it came from: a sender that may not be who they say, the SPF, DKIM and DMARC
+    /// results ("spf": "pass", …, and "reasons" for Spam), the spam score, the address it came to, and who on the
+    /// team sent it from a shared mailbox.
+    public var spoofWarning: Bool?
+    public var authResults: [String: String]?
+    public var spamScore: Double?
+    public var deliveredTo: String?
+    public var sentBy: EmailAddress?
+    /// Sent as a private link: for how many days, and until when.
+    public var privateLink: PrivateLinkInfo?
+
     /// When a snoozed message comes back (Fastmail's mail extension), in the lists that ask for it.
     public var snoozed: Snoozed?
 
@@ -240,6 +293,52 @@ public struct Email: Codable, Hashable, Sendable, Identifiable {
 /// Email's "snoozed" property: when the message wakes up again.
 public struct Snoozed: Codable, Hashable, Sendable {
     public var until: Date?
+}
+
+/// A message sent as a private link (Email's "privateLink", Wren's extension).
+public struct PrivateLinkInfo: Codable, Hashable, Sendable {
+    public var days: Int
+    public var expiresAt: Date?
+
+    public init(days: Int, expiresAt: Date?) {
+        self.days = days
+        self.expiresAt = expiresAt
+    }
+}
+
+/// What a Wren server shares with apps beyond JMAP (its extension's `features`).
+public enum Feature {
+    public static let images = "images"
+    public static let avatars = "avatars"
+    public static let categories = "categories"
+    public static let labelColors = "labelColors"
+    public static let threadActions = "threadActions"
+    public static let safety = "safety"
+    public static let codes = "codes"
+    public static let privateLinks = "privateLinks"
+    public static let nudges = "nudges"
+    public static let report = "report"
+    public static let sendNow = "sendNow"
+    public static let retry = "retry"
+    public static let savedReplies = "savedReplies"
+    public static let settings = "settings"
+    public static let vacationContactsOnly = "vacationContactsOnly"
+
+    /// What the list asks for of each message, beyond `listProperties`.
+    public static func listProperties(_ features: Set<String>) -> [String] {
+        (features.contains(categories) ? ["category"] : [])
+            + (features.contains(threadActions) ? ["muted", "followUpAt"] : [])
+            + (features.contains(nudges) ? ["nudged"] : [])
+            + (features.contains(codes) ? ["code"] : [])
+    }
+
+    /// What the reader asks for of each message, beyond `fullProperties`.
+    public static func readerProperties(_ features: Set<String>) -> [String] {
+        listProperties(features)
+            + (features.contains(images) ? ["images"] : [])
+            + (features.contains(safety) ? ["spoofWarning", "authResults", "spamScore", "deliveredTo", "sentBy"] : [])
+            + (features.contains(privateLinks) ? ["privateLink"] : [])
+    }
 }
 
 /// A calendar invitation, as Wren's web app shows it (Email's "invite" property).
@@ -391,6 +490,8 @@ public struct VacationResponse: Codable, Hashable, Sendable {
     }
     public var subject: String?
     public var textBody: String?
+    /// Reply only to people in your Contacts (nil: a server that doesn't offer it).
+    public var contactsOnly: Bool?
 
     public init() {}
 
@@ -401,6 +502,7 @@ public struct VacationResponse: Codable, Hashable, Sendable {
         if isEnabled != old.isEnabled { p["isEnabled"] = .bool(isEnabled) }
         if fromDate != old.fromDate { p["fromDate"] = fromDate.map { .string(utcDate($0)) } ?? .null }
         if toDate != old.toDate { p["toDate"] = toDate.map { .string(utcDate($0)) } ?? .null }
+        if let contactsOnly, contactsOnly != old.contactsOnly { p["contactsOnly"] = .bool(contactsOnly) }
         if (subject ?? "") != (old.subject ?? "") { p["subject"] = .string(subject ?? "") }
         if (textBody ?? "") != (old.textBody ?? "") {
             p["textBody"] = .string(textBody ?? "")

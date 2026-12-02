@@ -113,6 +113,9 @@ struct MessageView: View {
     @State private var loadRemote = false
     @State private var confirmingDelete = false
     @State private var sendStatus: SendStatus?
+    @State private var showSafetyDetails = false
+    @State private var senderChoice: SenderChoice?
+    @State private var senderNote: String?
 
     private var sender: EmailAddress? { email.from?.first }
 
@@ -124,6 +127,7 @@ struct MessageView: View {
             }
 
             if expanded {
+                safetyBlock
                 sendStatusRow
                 if email.isDraft, let draft = store.editDraft(email, in: windowPlace) {
                     Button("Edit Draft") { openWindow(id: "compose", value: draft) }
@@ -140,6 +144,7 @@ struct MessageView: View {
         .padding(.horizontal, 20)
         .padding(.vertical, 14)
         .task(id: email.id) { await watchSending() }
+        .modifier(SenderChoiceAlert(choice: $senderChoice, note: $senderNote, email: email, place: windowPlace))
         .confirmationDialog(deleteQuestion, isPresented: $confirmingDelete, titleVisibility: .visible) {
             Button(store.isInTrash(email, in: windowPlace) ? "Delete Forever" : "Move to Trash", role: .destructive) {
                 Task { await store.deleteMessage(email, in: windowPlace) }
@@ -153,9 +158,10 @@ struct MessageView: View {
     /// A message without PGP, its remote content hidden until asked for.
     @ViewBuilder
     private var plainMessage: some View {
-        let allowRemote = loadRemote || loadRemoteAlways
-        // Tracking pictures are taken out before anything else sees the message.
-        let content = email.html.map(Trackers.strip)
+        let allowRemote = loadRemote || store.loadsRemoteContent(in: windowPlace, own: loadRemoteAlways)
+        let shown = shownHTML(allowRemote: allowRemote)
+        let content = shown.content
+        let pictureOrigin = shown.pictureOrigin
         if let html = content?.html, !allowRemote, hasRemoteContent(html) {
             HStack {
                 Label("Remote content is hidden to protect your privacy.", systemImage: "eye.slash")
@@ -172,14 +178,25 @@ struct MessageView: View {
                 .foregroundStyle(.secondary)
                 .help("Wren removed pictures whose only job is to tell the sender when you open the message.")
         }
-        MessageBody(email: email, html: content?.html, allowRemote: allowRemote)
+        MessageBody(email: email, html: content?.html, allowRemote: allowRemote, imageOrigin: pictureOrigin)
         if !email.files.isEmpty { AttachmentList(files: email.files) }
+    }
+
+    /// The message's HTML as it's shown. Tracking pictures are taken out before anything else sees it; with Wren's
+    /// picture proxy, remote pictures then load through Wren, never straight from the sender (`pictureOrigin` is the
+    /// only place they may come from).
+    private func shownHTML(allowRemote: Bool) -> (content: (html: String, removed: Int)?, pictureOrigin: String?) {
+        guard let stripped = email.html.map(Trackers.strip) else { return (nil, nil) }
+        guard allowRemote, store.account(in: windowPlace)?.has(Feature.images) == true, let proxy = RemotePictures.prepare(email.images) else {
+            return (stripped, nil)
+        }
+        return ((RemotePictures.rewrite(stripped.html, images: proxy.images), stripped.removed), proxy.origin)
     }
 
     /// Who, when and to whom; click to fold or open the message.
     private var header: some View {
         HStack(alignment: .top, spacing: 12) {
-            Avatar(address: sender)
+            SenderAvatar(email: email)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline) {
                     Text(sender?.displayName ?? "Unknown Sender")
@@ -201,6 +218,10 @@ struct MessageView: View {
                     recipients("Cc", email.cc)
                     recipients("Bcc", email.bcc)
                     recipients("Reply-To", email.replyTo)
+                    if let safety = store.safety(of: email, in: windowPlace) {
+                        SafetyHeaderLine(safety: safety, showDetails: $showSafetyDetails)
+                        if showSafetyDetails { SafetyDetails(safety: safety) }
+                    }
                 } else {
                     Text(email.preview ?? "").font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                 }
@@ -234,7 +255,15 @@ struct MessageView: View {
             Divider()
             Button(email.isFlagged ? "Remove Star" : "Add Star") { Task { await store.toggleStar(of: email, in: windowPlace) } }
             Button("Mark Unread from Here") { Task { await store.markUnread(email, in: windowPlace) } }
+            if windowPlace == nil { ThreadActionItems(store: store, ids: store.selectedThreads) }
             Button(store.isInTrash(email, in: windowPlace) ? "Delete Forever" : "Delete This Message", role: .destructive) { confirmingDelete = true }
+            if store.canReport(email, in: windowPlace) {
+                Divider()
+                Button("Report Phishing") { senderChoice = .report }
+                if let address = sender?.email {
+                    Button("Block \(address)") { senderChoice = .block(address) }
+                }
+            }
             Divider()
             Button("Raw Source") { if let key = store.sourceKey(of: email, in: windowPlace) { openWindow(id: "source", value: key) } }
                 .disabled(email.blobId == nil)
@@ -253,15 +282,33 @@ struct MessageView: View {
         store.isInTrash(email, in: windowPlace) ? "Delete this message forever?" : "Move this message to the Trash?"
     }
 
+    /// The safety banners, the private-link card, and what an action just did.
+    @ViewBuilder
+    private var safetyBlock: some View {
+        if let safety = store.safety(of: email, in: windowPlace) {
+            SafetyBanners(safety: safety, address: sender?.email ?? "")
+        }
+        if let link = email.privateLink, store.showsPrivateLink(email, in: windowPlace) {
+            PrivateLinkCard(email: email, link: link, choice: $senderChoice)
+        }
+        if let note = senderNote {
+            Label(note, systemImage: "checkmark.circle").font(.callout).foregroundStyle(.secondary)
+        }
+    }
+
     /// Where sending went wrong, or is still going (Sending…, or held until its time with Cancel), for mail you sent.
     @ViewBuilder
     private var sendStatusRow: some View {
         switch sendStatus {
         case .failed(let reply):
-            Label {
-                (Text("Not delivered.").bold() + Text(" " + reply)).textSelection(.enabled)
-            } icon: {
-                Image(systemName: "exclamationmark.octagon.fill").foregroundStyle(.red)
+            HStack {
+                Label {
+                    (Text("Not delivered.").bold() + Text(" " + reply)).textSelection(.enabled)
+                } icon: {
+                    Image(systemName: "exclamationmark.octagon.fill").foregroundStyle(.red)
+                }
+                Spacer()
+                if store.canRetry(in: windowPlace) { Button("Retry") { retryDelivery() } }
             }
             .font(.callout)
             .padding(10)
@@ -291,6 +338,14 @@ struct MessageView: View {
         .font(.callout)
         .padding(10)
         .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    /// Try delivering again, then look at how it went.
+    private func retryDelivery() {
+        Task {
+            guard await store.retryDelivery(email, in: windowPlace) else { return }
+            await watchSending()
+        }
     }
 
     /// Stop a scheduled message; it goes back to Drafts.
@@ -370,12 +425,14 @@ struct MessageBody: View {
     /// The HTML to show, trackers taken out (nil for a plain-text message).
     let html: String?
     let allowRemote: Bool
+    /// The picture proxy's server, when remote pictures come through it.
+    var imageOrigin: String? = nil
 
     var body: some View {
         if let html {
             // Worked out here, once for the message, rather than each time its page reports a new height.
             let marked = Quotes.mark(html)
-            HTMLMessageBody(email: email, html: marked.html, folds: marked.folds, designed: DarkMail.looksDesigned(html), allowRemote: allowRemote)
+            HTMLMessageBody(email: email, html: marked.html, folds: marked.folds, designed: DarkMail.looksDesigned(html), allowRemote: allowRemote, imageOrigin: imageOrigin)
         } else {
             PlainMessageBody(email: email)
         }
@@ -407,6 +464,7 @@ private struct HTMLMessageBody: View {
     let folds: Bool
     let designed: Bool
     let allowRemote: Bool
+    let imageOrigin: String?
     @Environment(MailStore.self) private var store
     @Environment(\.conversationPlace) private var windowPlace
     @Environment(\.find) private var find
@@ -445,7 +503,7 @@ private struct HTMLMessageBody: View {
 
     private var page: some View {
         MessageWebView(
-            html: html, allowRemote: allowRemote, inline: email.attachments ?? [],
+            html: html, allowRemote: allowRemote, imageOrigin: imageOrigin, inline: email.attachments ?? [],
             download: { [store, windowPlace] in try await store.download($0, in: windowPlace) }, openLink: open, height: $height,
             zoom: textSize, find: find?.query ?? "", findCurrent: find?.current,
             onFound: { [find] count, y in
@@ -570,22 +628,38 @@ private struct ColoursToggle: View {
 
 struct Avatar: View {
     let address: EmailAddress?
-    private static let colors: [Color] = [.blue, .indigo, .purple, .pink, .red, .orange, .green, .teal, .cyan, .brown]
+    /// Their picture, when there is one to show instead of the initials.
+    var image: NSImage? = nil
+    var size: CGFloat = 40
 
     var body: some View {
-        let name = address?.displayName ?? "?"
-        let initials = name.split(separator: " ").prefix(2).compactMap(\.first).map(String.init).joined().uppercased()
-        // A stable color per address (hashValue changes between launches).
-        let index = (address?.email.lowercased().unicodeScalars.reduce(0) { $0 + Int($1.value) } ?? 0) % Self.colors.count
+        let key = address?.email ?? address?.displayName ?? "?"
+        let rgb = AvatarLook.color(for: key)
+        let fill = Color(red: Double((rgb >> 16) & 0xff) / 255, green: Double((rgb >> 8) & 0xff) / 255, blue: Double(rgb & 0xff) / 255)
         Circle()
-            .fill(Self.colors[index].gradient)
-            .frame(width: 36, height: 36)
-            .overlay {
-                Text(initials.isEmpty ? "?" : initials)
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(.white)
-            }
+            .fill(fill)
+            .frame(width: size, height: size)
+            .overlay { initials }
+            .overlay { picture }
+            .clipShape(Circle())
             .accessibilityHidden(true)
+    }
+
+    private var initials: some View {
+        Text(AvatarLook.initials(address?.displayName ?? "?"))
+            .font(.system(size: size * 0.4, weight: .semibold))
+            .foregroundStyle(.white)
+    }
+
+    @ViewBuilder
+    private var picture: some View {
+        if let image {
+            Image(nsImage: image)
+                .resizable()
+                .scaledToFill()
+                .frame(width: size, height: size)
+                .clipped()
+        }
     }
 }
 

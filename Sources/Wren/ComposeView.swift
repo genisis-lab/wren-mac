@@ -41,6 +41,10 @@ struct ComposeView: View {
     @State private var copy = DraftCopy()
     /// What the window says about them, under its title.
     @State private var saveState = SaveState.idle
+    /// Naming a reply to save from what's written, and a short note once it's saved.
+    @State private var namingReply = false
+    @State private var replyName = ""
+    @State private var replyNote: String?
 
     enum Field: Hashable { case to, cc, bcc, subject }
 
@@ -165,6 +169,7 @@ struct ComposeView: View {
             }
             ToolbarItemGroup(placement: .primaryAction) {
                 if store.hasWren(draft) { wrenOptions }
+                savedReplies
                 Button { openFilePanel(pictures: false) } label: { Label("Attach", systemImage: "paperclip") }
                     .help("Attach Files (⇧⌘A)")
                     .keyboardShortcut("a", modifiers: [.command, .shift])
@@ -177,6 +182,9 @@ struct ComposeView: View {
         .fileImporter(isPresented: $picking, allowedContentTypes: pickable, allowsMultipleSelection: true) { picked($0) }
         .sheet(isPresented: $scheduling) {
             ScheduleSheet(date: $sendAt) { send(at: sendAt) }
+        }
+        .sheet(isPresented: $namingReply) {
+            NameReplySheet(name: replyName) { await saveReply($0) }
         }
         .disabled(busy)
         .onAppear {
@@ -283,6 +291,7 @@ struct ComposeView: View {
     /// What the options do to this message, said plainly.
     @ViewBuilder
     private var notes: some View {
+        if let replyNote { note(replyNote, "doc.text") }
         if !mayWrite {
             note("You can read this shared mailbox, but not send from it.", "lock", .orange)
         }
@@ -297,6 +306,36 @@ struct ComposeView: View {
             }
         } else if draft.sign == true {
             note("Signed with your PGP key, as plain text\(picturesNote).", "signature")
+        }
+    }
+
+    /// The Saved Replies menu, when this draft's sign-in has them.
+    @ViewBuilder
+    private var savedReplies: some View {
+        if let login = store.savedReplyLogin(for: draft) {
+            SavedRepliesMenu(login: login, editor: editor) { askReplyName() }
+        }
+    }
+
+    /// Ask what to call the reply made from what's written (not the signature or the quote).
+    private func askReplyName() {
+        guard !MailStore.writtenHTML(of: draft).isEmpty else { return showReplyNote("Write something first") }
+        replyName = MailStore.suggestedReplyName(draft.subject)
+        namingReply = true
+    }
+
+    private func saveReply(_ name: String) async {
+        let html = MailStore.writtenHTML(of: draft)
+        if await store.createSavedReply(name: name, html: html, in: store.savedReplyLogin(for: draft)) {
+            showReplyNote("Saved “\(name)”")
+        }
+    }
+
+    private func showReplyNote(_ text: String) {
+        replyNote = text
+        Task {
+            try? await Task.sleep(for: .seconds(4))
+            if replyNote == text { replyNote = nil }
         }
     }
 

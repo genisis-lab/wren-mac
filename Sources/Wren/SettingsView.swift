@@ -17,6 +17,9 @@ struct SettingsView: View {
             SignatureSettings()
                 .tabItem { Label("Signatures", systemImage: "signature") }
                 .tag("signatures")
+            SavedRepliesSettings()
+                .tabItem { Label("Saved Replies", systemImage: "doc.text") }
+                .tag("replies")
             OutOfOfficeSettings()
                 .tabItem { Label("Out of Office", systemImage: "airplane") }
                 .tag("vacation")
@@ -34,7 +37,6 @@ struct SettingsView: View {
 struct GeneralSettings: View {
     @Environment(MailStore.self) private var store
     @State private var current = GeneralSettings.defaultApp
-    @AppStorage("undoSendSeconds") private var undoSendSeconds = 5
     @AppStorage("warnBeforeSending") private var warnBeforeSending = true
     @AppStorage("notifyNewMail") private var notifyNewMail = true
     @AppStorage("notificationSound") private var notificationSound = true
@@ -66,13 +68,7 @@ struct GeneralSettings: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
             Section("Writing") {
-                Picker("Undo Send", selection: $undoSendSeconds) {
-                    Text("Off").tag(0)
-                    ForEach([5, 10, 20, 30], id: \.self) { Text("\($0) seconds").tag($0) }
-                }
-                Text("After you click Send, the message waits this long, so Edit → Undo Send (⌘Z) can stop it.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                UndoSendPicker()
                 Toggle("Ask before sending without a subject, or without an attachment you mention", isOn: $warnBeforeSending)
                 if store.logins.count > 1 {
                     Picker("Default Account for New Messages", selection: Binding(
@@ -86,6 +82,7 @@ struct GeneralSettings: View {
                         .foregroundStyle(.secondary)
                 }
             }
+            SyncedSwitches()
             Section("Notifications") {
                 Toggle("Show a notification when new mail arrives", isOn: $notifyNewMail)
                 Toggle("Play a sound", isOn: $notificationSound)
@@ -183,6 +180,7 @@ struct AccountSettings: View {
                         }
                         .help("These stay on the web: your password, 2-step sign-in, passkeys, sessions, mail apps, forwarding and deleting your account")
                     }
+                    if let to = login.preferences?.forwardingTo, !to.isEmpty { ForwardingLine(address: to) }
                     Button("Remove Account…", role: .destructive) { removing = login }
                 }
             }
@@ -230,6 +228,7 @@ struct OutOfOfficeSettings: View {
             } else {
                 Toggle("Send an automatic reply", isOn: $reply.isEnabled)
                 Section {
+                    if login?.personal?.has(Feature.vacationContactsOnly) == true { ContactsOnlyToggle(reply: $reply) }
                     dateRow("First Day", \.fromDate)
                     dateRow("Last Day", \.toDate, endOfDay: true)
                     TextField("Subject", text: Binding(get: { reply.subject ?? "" }, set: { reply.subject = $0 }), prompt: Text("Out of office"))
@@ -304,7 +303,6 @@ struct OutOfOfficeSettings: View {
 }
 
 struct ViewingSettings: View {
-    @AppStorage("loadRemoteContent") private var loadRemoteContent = false
     @AppStorage(ReaderTextSize.key) private var textSize = 1.0
 
     var body: some View {
@@ -320,7 +318,7 @@ struct ViewingSettings: View {
             Text("Also View → Bigger (⌘+) and Smaller (⌘−).")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            Toggle("Load remote content in messages", isOn: $loadRemoteContent)
+            RemoteContentToggle()
             Text("Remote images and fonts can tell a sender when you opened their message and roughly where you are. When this is off, each message has a button to load them. Pictures that only track you are never loaded.")
                 .font(.caption)
                 .foregroundStyle(.secondary)

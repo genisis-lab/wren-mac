@@ -16,8 +16,17 @@ let fullProperties = [
 ]
 
 extension JMAPClient {
+    /// What a Wren server shares with apps in this account beyond JMAP (none from other servers): see `Feature`.
+    func features(_ account: String) async throws -> Set<String> {
+        let session = try await currentSession()
+        guard session.capabilities[Capability.wren] != nil else { return [] }
+        return Set(session.accounts[account]?.accountCapabilities[Capability.wren]?["features"]?.array?.compactMap(\.string) ?? [])
+    }
+
     public func mailboxes(account: String) async throws -> [Mailbox] {
-        let r = try await call([("Mailbox/get", ["accountId": .string(account), "properties": ["name", "role", "sortOrder", "totalEmails", "unreadEmails", "totalThreads", "unreadThreads"]])])
+        let colors = try await features(account).contains(Feature.labelColors)
+        let properties: [String] = ["name", "role", "sortOrder", "totalEmails", "unreadEmails", "totalThreads", "unreadThreads"] + (colors ? ["color"] : [])
+        let r = try await call([("Mailbox/get", ["accountId": .string(account), "properties": .array(properties.map(JSON.string))])])
         return try (r[0]["list"] ?? []).decode([Mailbox].self).sorted { ($0.sortOrder, $0.name) < ($1.sortOrder, $1.name) }
     }
 
@@ -49,13 +58,14 @@ extension JMAPClient {
     /// how many there are in all. With `unreadOnly`, just the conversations with unread mail there; with `keyword`,
     /// just the ones with mail that has it (a view: Starred, Important).
     /// With `mailbox` nil, every mailbox but the ones in `excluding` (searching all mail, leaving out Trash and Junk).
-    public func conversations(account: String, mailbox: String?, excluding: [String] = [], keyword: String? = nil, search: JSON? = nil, unreadOnly: Bool = false, limit: Int) async throws -> (list: [Conversation], total: Int) {
-        let filter = Self.listFilter(mailbox: mailbox, excluding: excluding, keyword: keyword, unreadOnly: unreadOnly, search: search)
+    public func conversations(account: String, mailbox: String?, excluding: [String] = [], keyword: String? = nil, search: JSON? = nil, unreadOnly: Bool = false, category: String? = nil, nudged: Bool = false, limit: Int) async throws -> (list: [Conversation], total: Int) {
+        let filter = Self.listFilter(mailbox: mailbox, excluding: excluding, keyword: keyword, unreadOnly: unreadOnly, search: search, category: category, nudged: nudged)
         let a = JSON.string(account)
         // When snoozed mail comes back, from a server with the snooze extension (naming a property a server
         // doesn't know fails the request).
         let snooze = try await currentSession().capabilities[Capability.snooze] != nil
-        let properties = (listProperties.array ?? []) + (snooze ? ["snoozed"] : [])
+        let wren = try await features(account)
+        let properties = (listProperties.array ?? []) + (snooze ? ["snoozed"] : []) + Feature.listProperties(wren).map(JSON.string)
         var calls: [(String, JSON)] = [
             ("Email/query", [
                 "accountId": a, "filter": filter, "sort": [["property": "receivedAt", "isAscending": false]],
@@ -100,15 +110,19 @@ extension JMAPClient {
     /// `SearchQuery`'s filter), when asked. That's at most four parameters besides the search's (Wren takes 90).
     /// Mail is left out with NOT inMailbox, not inMailboxOtherThan: on Wren a label is a mailbox too, so that would
     /// still match labelled mail in Trash and Spam.
-    public static func listFilter(mailbox: String?, excluding: [String] = [], keyword: String? = nil, unreadOnly: Bool = false, search: JSON? = nil) -> JSON {
+    public static func listFilter(mailbox: String?, excluding: [String] = [], keyword: String? = nil, unreadOnly: Bool = false, search: JSON? = nil, category: String? = nil, nudged: Bool = false) -> JSON {
         var condition: [String: JSON] = [:]
         if let mailbox { condition["inMailbox"] = .string(mailbox) }
+        if let category { condition["category"] = .string(category) }
         if let keyword { condition["hasKeyword"] = .string(keyword) }
         if unreadOnly { condition["notKeyword"] = "$seen" }
         var rest: [JSON] = []
+        // With `nudged` (an Inbox on a server that sends sent mail back when nobody replied) that mail comes too:
+        // the list's own condition or a nudged message, so the search stays out of the condition.
+        let withNudged = nudged && mailbox != nil
         if let search {
             // A search of one condition joins the list's own, unless they name the same property.
-            if let words = search.object, !words.keys.contains("operator"), Set(words.keys).isDisjoint(with: condition.keys) {
+            if !withNudged, let words = search.object, !words.keys.contains("operator"), Set(words.keys).isDisjoint(with: condition.keys) {
                 condition.merge(words) { mine, _ in mine }
             } else {
                 rest.append(search)
@@ -118,7 +132,12 @@ extension JMAPClient {
             let outside: [JSON] = excluding.map { id in JSON.object(["inMailbox": .string(id)]) }
             rest.append(["operator": "NOT", "conditions": .array(outside)])
         }
-        let own: [JSON] = condition.isEmpty ? [] : [.object(condition)]
+        var own: [JSON] = condition.isEmpty ? [] : [.object(condition)]
+        if withNudged {
+            var back: [String: JSON] = ["nudged": true]
+            if unreadOnly { back["notKeyword"] = "$seen" }
+            own = [["operator": "OR", "conditions": [.object(condition), .object(back)]]]
+        }
         return allOf(own + rest) ?? [:]
     }
 
@@ -155,7 +174,8 @@ extension JMAPClient {
 
     /// Some messages as the list shows them (no bodies).
     public func emails(_ ids: [String], account: String) async throws -> [Email] {
-        try await emails(ids, account: account, properties: listProperties)
+        let wren = try await features(account)
+        return try await emails(ids, account: account, properties: .array((listProperties.array ?? []) + Feature.listProperties(wren).map(JSON.string)))
     }
 
     /// Some messages with just these properties, asked for in parts of as many as one /get takes.
@@ -176,6 +196,7 @@ extension JMAPClient {
         let session = try await currentSession()
         let wren = session.capabilities[Capability.wren] != nil ? session.accounts[account]?.accountCapabilities[Capability.wren] : nil
         let properties = fullProperties + (wren != nil ? ["invite"] : []) + (wren?["unsubscribe"]?.bool == true ? ["canUnsubscribe", "unsubscribed"] : [])
+            + Feature.readerProperties(Set(wren?["features"]?.array?.compactMap(\.string) ?? []))
         let r = try await call([
             ("Thread/get", ["accountId": a, "ids": [.string(threadId)]]),
             ("Email/get", [

@@ -36,6 +36,8 @@ final class Login: Identifiable {
     var quota: Quota?
     /// Wren's settings for its own account (default From, signatures), on servers that share them with apps.
     var preferences: Preferences?
+    /// Canned responses in its personal account (nil until loaded, or without Feature.savedReplies).
+    var savedReplies: [SavedReply]?
     /// Each account's messages waiting to go out (the Scheduled view, and its count), when the server has said.
     var scheduled: [String: [Submission]] = [:]
     /// The admin panel for this sign-in, when its person is an admin or helpdesk staff. Its unlock lives only in memory.
@@ -109,6 +111,8 @@ struct PendingSend: Equatable {
     var submission: String
     var login: String
     var account: String
+    /// The sent message's id, for Send Now.
+    var emailId: String = ""
     /// The message as it was written, to open again.
     var draft: Draft
     var until: Date
@@ -152,6 +156,10 @@ final class MailStore {
     private(set) var deletingAll = false
     /// Only conversations with unread mail (until another mailbox is chosen).
     private(set) var unreadOnly = false
+    /// The Inbox tab shown while the Inbox has tabs (see MailStore+InboxTabs); kept for the session.
+    var inboxTab = InboxTab.primary
+    /// How many conversations each tab has unread, as of the last load.
+    var tabUnread: [InboxTab: Int] = [:]
     /// Goes up when the list starts over with other rows. The list is made afresh then: changing a table row by row
     /// while its rows are still being measured is what AppKit logs as a reentrant operation.
     private(set) var listEpoch = 0
@@ -188,6 +196,9 @@ final class MailStore {
     var searchFocusRequests = 0
     /// Conversations waiting for a time from Snooze's Pick Date & Time….
     var pickingSnooze: Set<String>?
+    /// Conversations waiting for a time from Remind Me If No Reply's By…, and ones waiting for Merge's confirmation.
+    var pickingFollowUp: Set<String>?
+    var confirmingMerge: Set<String>?
 
     @ObservationIgnored var undoManager: UndoManager?
     /// For windows opened from outside a window: mailto: links and notifications. Set by the main window.
@@ -685,10 +696,21 @@ final class MailStore {
         limit = 50
         rowPlaces = [:]
         unreadOnly = false
-        if let ref = selectedMailbox, ref != .allInboxes, let cached = login(ref.login)?.cache.list(account: ref.account, mailbox: ref.mailbox) {
+        if let ref = selectedMailbox, ref != .allInboxes, inboxFilter(for: ref).category == nil, let cached = login(ref.login)?.cache.list(account: ref.account, mailbox: ref.mailbox) {
             conversations = withQueued(cached.conversations, in: ref)
             total = cached.total
         }
+        listEpoch += 1
+        await loadList()
+    }
+
+    /// Show another Inbox tab.
+    func selectInboxTab(_ tab: InboxTab) async {
+        guard tab != inboxTab else { return }
+        inboxTab = tab
+        selectingAll = false
+        selectedThreads = []
+        limit = 50
         listEpoch += 1
         await loadList()
     }
@@ -735,21 +757,21 @@ final class MailStore {
             do {
                 let page = try await login.client.conversations(
                     account: query.account, mailbox: query.place?.mailbox, excluding: query.excluding, keyword: query.keyword,
-                    search: query.search, unreadOnly: unreadOnly, limit: limit
+                    search: query.search, unreadOnly: unreadOnly, category: query.category, nudged: query.nudged, limit: limit
                 )
                 guard self.login(login.id) === login else { continue }
                 // Searching all mail and in a view, each row lives in the folder its message is in.
                 rows += page.list.map { ($0, query.place ?? folderPlace(of: $0.email, login: login, account: query.account)) }
                 total += page.total
                 loaded = true
-                if let place = query.place, !searching, !unreadOnly {
+                if let place = query.place, !searching, !unreadOnly, query.category == nil {
                     login.cache.saveList(.init(conversations: page.list, total: page.total), account: place.account, mailbox: place.mailbox)
                     Spotlight.index(page.list, in: place)
                 }
             } catch {
                 login.problem = error.localizedDescription
                 // Offline: the list from last time.
-                if let place = query.place, !searching, !unreadOnly, let cached = login.cache.list(account: place.account, mailbox: place.mailbox) {
+                if let place = query.place, !searching, !unreadOnly, query.category == nil, let cached = login.cache.list(account: place.account, mailbox: place.mailbox) {
                     rows += withQueued(cached.conversations, in: place).map { ($0, place) }
                     total += cached.total
                     loaded = true
@@ -777,6 +799,7 @@ final class MailStore {
         rowPlaces = Dictionary(rows.map { ($0.conversation.id, $0.place) }, uniquingKeysWith: { a, _ in a })
         self.total = total
         unsearchable = searching ? SearchQuery(typed, mailboxes: []).unsupported : []
+        refreshTabCounts()
         // "Select all" takes in rows that come later (more of the list, new mail), until the list shows something else.
         if selectingAll {
             if selectingAllKey == listKey { selectedThreads = Set(conversations.map(\.id)) } else { selectingAll = false }
@@ -794,9 +817,12 @@ final class MailStore {
         var excluding: [String] = []
         var keyword: String?
         var search: JSON?
+        /// The Inbox tab shown, and whether nudged sent mail comes with it (see MailStore+InboxTabs).
+        var category: String?
+        var nudged = false
 
         func filter(unreadOnly: Bool) -> JSON {
-            JMAPClient.listFilter(mailbox: place?.mailbox, excluding: excluding, keyword: keyword, unreadOnly: unreadOnly, search: search)
+            JMAPClient.listFilter(mailbox: place?.mailbox, excluding: excluding, keyword: keyword, unreadOnly: unreadOnly, search: search, category: category, nudged: nudged)
         }
     }
 
@@ -823,7 +849,10 @@ final class MailStore {
             return [ListQuery(login: login, account: ref.account, excluding: excluding, keyword: found.keyword, search: parsed(login, ref.account)?.filter)]
         }
         return (ref == .allInboxes ? inboxes : [ref]).compactMap { place in
-            login(place.login).map { ListQuery(login: $0, account: place.account, place: place, search: parsed($0, place.account)?.filter) }
+            login(place.login).map { login in
+                let extra = inboxFilter(for: place)
+                return ListQuery(login: login, account: place.account, place: place, search: parsed(login, place.account)?.filter, category: extra.category, nudged: extra.nudged)
+            }
         }
     }
 
@@ -1521,7 +1550,7 @@ final class MailStore {
         let summary = c.summary(RowContext(mailbox: place.mailbox, roles: roles, me: me(in: place), view: view))
         var look = RowLook(summary: summary, role: roles[place.mailbox])
         // Labels in the sidebar's order; the row has room for three.
-        look.labels = boxes.filter { $0.role == nil && summary.labels.contains($0.id) }.prefix(3).map(\.name)
+        look.labels = boxes.filter { $0.role == nil && summary.labels.contains($0.id) }.prefix(3).map { RowLabel(id: $0.id, name: $0.name, color: $0.color) }
         if searchingEverywhere {
             // Each row's own folder says where it is.
             look.place = mailbox(place)?.name
@@ -1601,9 +1630,10 @@ final class MailStore {
         var search: String
         var scope: SearchScope
         var unreadOnly: Bool
+        var tab: InboxTab?
     }
 
-    private var listKey: ListKey { ListKey(mailbox: selectedMailbox, search: search, scope: searchScope, unreadOnly: unreadOnly) }
+    private var listKey: ListKey { ListKey(mailbox: selectedMailbox, search: search, scope: searchScope, unreadOnly: unreadOnly, tab: shownInboxTab) }
 
     /// Make a change to every conversation the list finds, not only the loaded ones ("Select all"), on the server:
     /// account by account (only `only`'s, when given), in rounds of 500 messages found by the list's own filter, never
@@ -1750,14 +1780,14 @@ final class MailStore {
         guard let login = login(of: draft), let place = place(of: draft), let identity = identity(for: draft),
               let drafts = mailbox(role: "drafts", in: place), let sent = mailbox(role: "sent", in: place)
         else { throw NotConnected() }
-        let hold = Self.undoSendSeconds
+        let hold = holdSeconds(for: login)
         let held = date == nil && undo != nil && hold > 0 ? Date.now.addingTimeInterval(Double(hold)) : nil
         let submission = try await login.client.submit(
             emailId: emailId, account: draft.accountId, identity: identity, recipients: draft.recipients, sendAt: date ?? held,
             privateLinkDays: draft.privateLinkDays, draftsMailbox: drafts.id, sentMailbox: sent.id
         )
         if let held, let undo, submission.isPending {
-            let pending = PendingSend(submission: submission.id, login: login.id, account: draft.accountId, draft: undo, until: submission.sendAt ?? held)
+            let pending = PendingSend(submission: submission.id, login: login.id, account: draft.accountId, emailId: submission.emailId, draft: undo, until: submission.sendAt ?? held)
             pendingSend = pending
             undoManager?.registerUndo(withTarget: self) { store in
                 Task { await store.undoSend(pending) }
@@ -1790,6 +1820,18 @@ final class MailStore {
             alert = "It was too late to undo: the message has been sent."
         } catch {
             alert = "The message couldn’t be stopped: \(error.localizedDescription)"
+        }
+        await refresh(login)
+    }
+
+    /// Send a message now that is held for Undo Send. The bar goes at once; a refusal is shown.
+    func sendNow(_ pending: PendingSend) async {
+        guard let login = login(pending.login) else { return }
+        if pendingSend == pending { pendingSend = nil }
+        do {
+            try await login.client.sendNow(emailId: pending.emailId, account: pending.account)
+        } catch {
+            alert = error.localizedDescription
         }
         await refresh(login)
     }
