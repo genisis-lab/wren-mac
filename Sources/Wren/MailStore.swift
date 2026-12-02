@@ -2026,8 +2026,10 @@ final class MailStore {
         let text = text.trimmingCharacters(in: .whitespaces)
         guard text.count >= 2 else { return [] }
         var found: [EmailAddress] = []
+        // A group's name stands for everyone in it (ComposeView expands it when chosen).
+        if let login = login(of: draft) { found = await ContactGroups.shared.matching(text, in: login) }
         if let login = login(of: draft), let personal = login.personal, personal.capabilities.contains(Capability.contacts) {
-            found = (try? await login.client.contacts(matching: text, account: personal.id)) ?? []
+            found += (try? await login.client.contacts(matching: text, account: personal.id)) ?? []
         }
         let seen = (conversations.map(\.email) + thread).flatMap { ($0.from ?? []) + ($0.to ?? []) + ($0.cc ?? []) }
         found += seen.filter { $0.email.localizedCaseInsensitiveContains(text) || ($0.name ?? "").localizedCaseInsensitiveContains(text) }
