@@ -150,6 +150,7 @@ struct Demo: ViewModifier {
         log("unread in the Inboxes: \(store.unreadInInboxes)")
         await newFeatures(dir)
         await webParity(dir)
+        await newerWren(dir)
         await richMail(dir)
 
         // A second sign-in: All Inboxes, and its own mailboxes in the sidebar.
@@ -161,7 +162,7 @@ struct Demo: ViewModifier {
             await shoot("10-all-inboxes", in: dir)
         }
 
-        for tab in ["general", "account", "signatures", "vacation", "viewing", "encryption"] {
+        for tab in ["general", "account", "signatures", "vacation", "viewing", "encryption", "replies"] {
             UserDefaults.standard.set(tab, forKey: "settingsTab")
             openSettings()
             await wait(2)
@@ -216,6 +217,38 @@ struct Demo: ViewModifier {
 
     /// The features built to match the web app: the list's flags and labels, the sidebar's views, quoted text folded,
     /// HTML mail in dark mode, a misleading link, search words, Select All, the two sheets, and the formatting toolbar.
+    /// What a newer Wren adds (skipped on one without it): the Inbox's tabs with a one-time code and a follow-up
+    /// nudge, mail that fakes your own domain, spam with its reasons and Trash's notice, and a private link.
+    private func newerWren(_ dir: URL) async {
+        guard let inbox = store.inboxes.first, let login = store.login(inbox.login), login.personal?.has(Feature.categories) == true
+        else { return log("no newer Wren: its extension lists no features") }
+        await store.saveInboxTabs(true)
+        await backToInbox(inbox)
+        await shoot("tabs-primary", in: dir)
+        await store.selectInboxTab(.updates)
+        await wait(3)
+        await shoot("tabs-updates", in: dir)
+        await store.selectInboxTab(.primary)
+        await wait(2)
+
+        await select { $0.email.subject?.contains("password expires") == true }
+        await shoot("safety-spoofed", in: dir)
+        if let spam = login.ref(role: "junk", in: inbox.account) {
+            store.selectedMailbox = spam
+            await until { store.currentRole == "junk" && !store.conversations.isEmpty }
+            await select { $0.email.subject?.contains("cruise") == true }
+            await shoot("safety-spam", in: dir)
+        }
+        if let sent = login.ref(role: "sent", in: inbox.account) {
+            store.selectedMailbox = sent
+            await until { store.currentRole == "sent" && !store.conversations.isEmpty }
+            await select { $0.email.subject?.contains("Salary") == true }
+            await shoot("private-link", in: dir)
+        }
+        await store.saveInboxTabs(false)
+        await backToInbox(inbox)
+    }
+
     private func webParity(_ dir: URL) async {
         guard let inbox = store.inboxes.first else { return }
         await backToInbox(inbox)

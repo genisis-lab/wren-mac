@@ -85,8 +85,9 @@ it('serves Wren with sample mail', async () => {
   }
   // A saved contact, for address suggestions (servers with JMAP Contacts).
   await h.call('POST', '/api/contacts', { email: 'grace.hopper@navy.example', name: 'Grace Brewster Hopper' });
-  // For a newer Wren (its JMAP extension lists "features"): inbox tabs, a one-time code, mail that fakes your own
-  // domain, spam with its reasons, sent mail with a private link and a follow-up nudge, and saved replies.
+  // For a newer Wren (its JMAP extension lists "features"): mail for the inbox tabs, a one-time code, mail that fakes
+  // your own domain, spam with its reasons, sent mail with a private link and a follow-up nudge, and saved replies.
+  // The tabs start off, so the earlier screens show the whole Inbox; the app's walk turns them on for its own shots.
   try {
     const uid = get<{ id: number }>('SELECT id FROM users WHERE email = ?', ['admin@wren.test'])!.id;
     const grace = [{ address: 'grace@example.com', name: 'Grace Hopper' }];
@@ -108,8 +109,8 @@ it('serves Wren with sample mail', async () => {
     }
     run('INSERT INTO private_links (user_id, message_id, days, expires_at, created_at) VALUES (?, ?, 7, ?, ?)', [uid, id('Salary review notes'), Date.now() + 6 * day, Date.now() - day]);
     run('UPDATE messages SET nudged_at = ? WHERE id = ?', [Date.now() - 3_600_000, id('Contract draft for review')]);
-    const wren = await h.app.request('/jmap/api', { method: 'POST', headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ using: ['urn:ietf:params:jmap:core', 'https://github.com/genisis-lab/mail/jmap'], methodCalls: [['Preferences/set', { accountId: 'u1', update: { singleton: { inboxTabs: true } } }, '0']] }) });
-    if (!JSON.stringify(await wren.json()).includes('"updated"')) throw new Error('inbox tabs not turned on');
+    const wren = await h.app.request('/jmap/api', { method: 'POST', headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ using: ['urn:ietf:params:jmap:core', 'https://github.com/genisis-lab/mail/jmap'], methodCalls: [['Preferences/set', { accountId: 'u1', update: { singleton: { inboxTabs: false } } }, '0']] }) });
+    if (!JSON.stringify(await wren.json()).includes('"updated"')) throw new Error('inbox tabs not turned off');
     for (const reply of [{ name: 'Thanks, got it', html: '<p>Thanks, got it. I’ll get back to you by Friday.</p>' }, { name: 'Out next week', html: '<p>I’m out next week. <b>Grace</b> can help while I’m away.</p>' }]) {
       const r = await h.call('POST', '/api/me/saved-replies', reply);
       if (r.status >= 300) throw new Error(JSON.stringify(r.body));
