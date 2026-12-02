@@ -154,15 +154,9 @@ struct MessageView: View {
     @ViewBuilder
     private var plainMessage: some View {
         let allowRemote = loadRemote || loadRemoteAlways
-        // Tracking pictures are taken out before anything else sees the message.
-        var content = email.html.map(Trackers.strip)
-        // With the picture proxy, remote pictures load through Wren, never straight from the sender.
-        var pictureOrigin: String?
-        if allowRemote, let html = content?.html, store.account(in: windowPlace)?.has(Feature.images) == true,
-           let proxy = RemotePictures.prepare(email.images) {
-            content?.html = RemotePictures.rewrite(html, images: proxy.images)
-            pictureOrigin = proxy.origin
-        }
+        let shown = shownHTML(allowRemote: allowRemote)
+        let content = shown.content
+        let pictureOrigin = shown.pictureOrigin
         if let html = content?.html, !allowRemote, hasRemoteContent(html) {
             HStack {
                 Label("Remote content is hidden to protect your privacy.", systemImage: "eye.slash")
@@ -181,6 +175,17 @@ struct MessageView: View {
         }
         MessageBody(email: email, html: content?.html, allowRemote: allowRemote, imageOrigin: pictureOrigin)
         if !email.files.isEmpty { AttachmentList(files: email.files) }
+    }
+
+    /// The message's HTML as it's shown. Tracking pictures are taken out before anything else sees it; with Wren's
+    /// picture proxy, remote pictures then load through Wren, never straight from the sender (`pictureOrigin` is the
+    /// only place they may come from).
+    private func shownHTML(allowRemote: Bool) -> (content: (html: String, removed: Int)?, pictureOrigin: String?) {
+        guard let stripped = email.html.map(Trackers.strip) else { return (nil, nil) }
+        guard allowRemote, store.account(in: windowPlace)?.has(Feature.images) == true, let proxy = RemotePictures.prepare(email.images) else {
+            return (stripped, nil)
+        }
+        return ((RemotePictures.rewrite(stripped.html, images: proxy.images), stripped.removed), proxy.origin)
     }
 
     /// Who, when and to whom; click to fold or open the message.

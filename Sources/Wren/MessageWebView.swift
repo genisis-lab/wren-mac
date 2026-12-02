@@ -242,8 +242,9 @@ struct MessageWebView: NSViewRepresentable {
     static func document(_ html: String, allowRemote: Bool, look: Look = .paper, showQuotes: Bool = true, imageOrigin: String? = nil) -> String {
         let remotePolicy: String
         if let imageOrigin {
-            // Through the proxy nothing else may be fetched from the sender: not pictures, style sheets or fonts.
-            remotePolicy = "script-src 'none'; object-src 'none'; frame-src 'none'; form-action 'none'; img-src \(imageOrigin) cid: data:; style-src 'unsafe-inline'; font-src data:"
+            // Through the proxy nothing else may be fetched from the sender: not pictures, style sheets, fonts or
+            // media. The same as with remote content off, but pictures may come from Wren's proxy.
+            remotePolicy = "default-src 'none'; img-src \(imageOrigin) cid: data:; style-src 'unsafe-inline'; font-src data:; form-action 'none'"
         } else {
             remotePolicy = "script-src 'none'; object-src 'none'; frame-src 'none'; form-action 'none'"
         }

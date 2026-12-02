@@ -10,7 +10,8 @@ final class SenderPictures {
 
     private enum Entry {
         case picture(NSImage)
-        case none
+        /// The server has no picture for them.
+        case absent
         /// The server couldn't be asked just now; try again after this time.
         case failed(until: Date)
     }
@@ -24,7 +25,7 @@ final class SenderPictures {
         let key = "\(place?.login ?? store.threadPlace?.login ?? "")|\(source.account)|\(address.lowercased())"
         switch entries[key] {
         case .picture(let image): return image
-        case .none: return nil
+        case .absent: return nil
         case .failed(let until) where until > Date(): return nil
         default: break
         }
@@ -32,11 +33,11 @@ final class SenderPictures {
         let task = Task { [client = source.client, account = source.account] () -> NSImage? in
             do {
                 guard let data = try await client.avatar(address: address, account: account) else {
-                    entries[key] = Entry.none
+                    entries[key] = .absent
                     return nil
                 }
                 guard let image = NSImage(data: data) else {
-                    entries[key] = Entry.none
+                    entries[key] = .absent
                     return nil
                 }
                 entries[key] = .picture(image)
