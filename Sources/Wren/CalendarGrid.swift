@@ -65,14 +65,17 @@ private struct CalendarDayCell: View {
         }
         .padding(3)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(chosen ? Color.accentColor.opacity(0.12) : Color.clear)
+        .background(fill)
         .overlay(Rectangle().stroke(Color.secondary.opacity(0.2), lineWidth: 0.5))
         .contentShape(Rectangle())
         .onTapGesture { choose(day.date) }
         .opacity(day.inMonth ? 1 : 0.5)
         .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(chosen ? .isSelected : [])
+        .accessibilityAddTraits(traits)
     }
+
+    private var fill: Color { chosen ? Color.accentColor.opacity(0.12) : Color.clear }
+    private var traits: AccessibilityTraits { chosen ? .isSelected : [] }
 
     private var number: some View {
         Text(day.date.formatted(.dateTime.day()))

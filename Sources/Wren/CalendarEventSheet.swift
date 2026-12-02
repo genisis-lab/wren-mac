@@ -44,6 +44,8 @@ struct CalendarEventSheet: View {
         return (nine, nine.addingTimeInterval(3600))
     }
 
+    private var deleteQuestion: String { "Delete “" + (title.isEmpty ? "this event" : title) + "”?" }
+
     private var components: DatePickerComponents { allDay ? [.date] : [.date, .hourAndMinute] }
     private var invalid: String? { ends < starts ? "The event can’t end before it starts" : nil }
 
@@ -54,7 +56,7 @@ struct CalendarEventSheet: View {
             footer
         }
         .frame(width: 440)
-        .confirmationDialog("Delete “\(title.isEmpty ? "this event" : title)”?", isPresented: $confirmDelete) {
+        .confirmationDialog(deleteQuestion, isPresented: $confirmDelete) {
             Button("Delete Event", role: .destructive) { delete() }
             Button("Cancel", role: .cancel) {}
         }
@@ -90,7 +92,7 @@ struct CalendarEventSheet: View {
     }
 
     private var fields: CalendarEventFields {
-        if allDay { return .allDay(title: title, first: starts, last: ends, location: location, notes: notes) }
+        if allDay { return CalendarEventFields.allDay(title: title, first: starts, last: ends, location: location, notes: notes) }
         return CalendarEventFields(title: title, start: starts, end: ends, location: location, notes: notes)
     }
 

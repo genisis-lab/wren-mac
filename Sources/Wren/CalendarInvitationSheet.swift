@@ -66,8 +66,8 @@ struct CalendarInvitationSheet: View {
             HStack {
                 ForEach(Invite.Answer.allCases, id: \.self) { choice in
                     Button(choice.button) { reply(choice, invite) }
-                        .fontWeight(choice == yours ? .semibold : .regular)
-                        .help(choice == yours ? "Your answer" : "\(choice.button), and let the organizer know")
+                        .fontWeight(weight(choice))
+                        .help(hint(choice))
                 }
                 if sending != nil { ProgressView().controlSize(.small) }
             }
@@ -86,6 +86,12 @@ struct CalendarInvitationSheet: View {
             Spacer()
             Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
         }
+    }
+
+    private func weight(_ choice: Invite.Answer) -> Font.Weight { choice == yours ? .semibold : .regular }
+
+    private func hint(_ choice: Invite.Answer) -> String {
+        choice == yours ? "Your answer" : choice.button + ", and let the organizer know"
     }
 
     private func reply(_ choice: Invite.Answer, _ invite: CalendarEvent.Invitation) {

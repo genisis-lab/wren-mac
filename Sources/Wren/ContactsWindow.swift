@@ -56,33 +56,54 @@ private struct ContactsContent: View {
         .toolbar { ContactsToolbar(model: model, login: login, sheet: sheetBinding, importing: $importing) }
         .task(id: login.id) { await model.reload(login) }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.vCard, .plainText]) { picked($0) }
-        .sheet(item: $sheet) { which in ContactsSheetView(model: model, login: login, which: which) { sheet = nil } }
-        .confirmationDialog(groupTitle, isPresented: $deletingGroup) {
-            Button("Delete", role: .destructive) { deleteGroup() }
-        } message: {
-            Text("The contacts in it stay.")
+        // A sheet shows its own problem; one left over when it closes isn't shown again.
+        .sheet(item: $sheet, onDismiss: { model.problem = nil }) { which in
+            ContactsSheetView(model: model, login: login, which: which) { sheet = nil }
         }
-        .confirmationDialog("Delete \(model.selection.count) contacts?", isPresented: $deletingContacts) {
-            Button("Delete", role: .destructive) { deleteContacts() }
-        }
-        .alert("Contacts", isPresented: hasProblem) {
-            Button("OK") { model.problem = nil }
-        } message: {
-            Text(model.problem ?? "")
-        }
+        .modifier(ContactsDialogs(model: model, login: login, deletingGroup: $deletingGroup, deletingContacts: $deletingContacts, sheetShown: sheet != nil))
     }
 
     private var sheetBinding: Binding<ContactsSheet?> { $sheet }
 
-    private var groupTitle: String { "Delete the group “\(model.group?.name ?? "")”?" }
-
-    private var hasProblem: Binding<Bool> {
-        Binding(get: { model.problem != nil }, set: { if !$0 { model.problem = nil } })
-    }
-
     private func picked(_ result: Result<URL, Error>) {
         guard case .success(let url) = result else { return }
         Task { await model.importFile(url, in: login) }
+    }
+}
+
+/// The Contacts window's confirmations, and the alert for what the server refused.
+private struct ContactsDialogs: ViewModifier {
+    let model: ContactsModel
+    let login: Login
+    @Binding var deletingGroup: Bool
+    @Binding var deletingContacts: Bool
+    let sheetShown: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .confirmationDialog(groupTitle, isPresented: $deletingGroup) {
+                Button("Delete", role: .destructive) { deleteGroup() }
+            } message: {
+                Text("The contacts in it stay.")
+            }
+            .confirmationDialog(contactsTitle, isPresented: $deletingContacts) {
+                Button("Delete", role: .destructive) { deleteContacts() }
+            }
+            .alert("Contacts", isPresented: hasProblem) {
+                Button("OK") { model.problem = nil }
+            } message: {
+                Text(model.problem ?? "")
+            }
+    }
+
+    private var groupTitle: String { "Delete the group “" + (model.group?.name ?? "") + "”?" }
+
+    private var contactsTitle: String {
+        model.selection.count == 1 ? "Delete this contact?" : "Delete \(model.selection.count) contacts?"
+    }
+
+    private var hasProblem: Binding<Bool> {
+        Binding(get: { model.problem != nil && !sheetShown }, set: { if !$0 { model.problem = nil } })
     }
 
     private func deleteGroup() {
