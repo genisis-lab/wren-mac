@@ -132,6 +132,12 @@ final class SearchQueryTests: XCTestCase {
         XCTAssertEqual(other.within, "")
         XCTAssertEqual(other.folder, "anywhere")
         XCTAssertEqual(SearchFields().query, "")
+        // in:all is in:anywhere; a place the panel doesn't offer shows as All Mail.
+        XCTAssertEqual(SearchFields(parsing: "in:all lunch").folder, "anywhere")
+        XCTAssertEqual(SearchFields(parsing: "in:Sent").folder, "sent")
+        XCTAssertEqual(SearchFields(parsing: "in:snoozed").folder, "")
+        XCTAssertEqual(SearchFields.places.first, SearchFields.Choice("All Mail", ""))
+        XCTAssertEqual(SearchFields.spans.map(\.value), ["", "1d", "7d", "1m", "6m", "1y"])
     }
 
     func testSearchesJoinWhatTheListShows() {

@@ -84,6 +84,8 @@ struct ReaderPane: View {
             .help("Snooze")
             .disabled(none || !store.canSnooze(store.selectedThreads))
         }
+        // Last, so it sits by the search field at the toolbar's end.
+        ToolbarItem { SearchOptionsButton() }
     }
 }
 
