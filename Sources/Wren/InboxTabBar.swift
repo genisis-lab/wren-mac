@@ -10,6 +10,7 @@ struct ListHeader: View {
         VStack(spacing: 0) {
             if store.shownInboxTab != nil { InboxTabBar() }
             ListNotices()
+            SaveSearchBar()
             SelectAllBar()
         }
     }

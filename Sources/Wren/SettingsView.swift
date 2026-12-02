@@ -5,6 +5,7 @@ import WrenKit
 struct SettingsView: View {
     /// Opens on the tab last used, as Mac apps do (and lets the screenshot run pick one).
     @AppStorage("settingsTab") private var tab = "general"
+    @Environment(MailStore.self) private var store
 
     var body: some View {
         TabView(selection: $tab) {
@@ -20,6 +21,16 @@ struct SettingsView: View {
             SavedRepliesSettings()
                 .tabItem { Label("Saved Replies", systemImage: "doc.text") }
                 .tag("replies")
+            if !store.filterLogins.isEmpty {
+                FiltersSettings()
+                    .tabItem { Label("Filters", systemImage: "line.3.horizontal.decrease.circle") }
+                    .tag("filters")
+            }
+            if !store.aliasLogins.isEmpty {
+                AliasesSettings()
+                    .tabItem { Label("Aliases", systemImage: "at") }
+                    .tag("aliases")
+            }
             OutOfOfficeSettings()
                 .tabItem { Label("Out of Office", systemImage: "airplane") }
                 .tag("vacation")
