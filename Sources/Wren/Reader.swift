@@ -234,6 +234,7 @@ struct MessageView: View {
             Divider()
             Button(email.isFlagged ? "Remove Star" : "Add Star") { Task { await store.toggleStar(of: email, in: windowPlace) } }
             Button("Mark Unread from Here") { Task { await store.markUnread(email, in: windowPlace) } }
+            if windowPlace == nil { ThreadActionItems(store: store, ids: store.selectedThreads) }
             Button(store.isInTrash(email, in: windowPlace) ? "Delete Forever" : "Delete This Message", role: .destructive) { confirmingDelete = true }
             Divider()
             Button("Raw Source") { if let key = store.sourceKey(of: email, in: windowPlace) { openWindow(id: "source", value: key) } }

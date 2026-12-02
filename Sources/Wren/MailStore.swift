@@ -192,6 +192,9 @@ final class MailStore {
     var searchFocusRequests = 0
     /// Conversations waiting for a time from Snooze's Pick Date & Time….
     var pickingSnooze: Set<String>?
+    /// Conversations waiting for a time from Remind Me If No Reply's By…, and ones waiting for Merge's confirmation.
+    var pickingFollowUp: Set<String>?
+    var confirmingMerge: Set<String>?
 
     @ObservationIgnored var undoManager: UndoManager?
     /// For windows opened from outside a window: mailto: links and notifications. Set by the main window.
@@ -1543,7 +1546,7 @@ final class MailStore {
         let summary = c.summary(RowContext(mailbox: place.mailbox, roles: roles, me: me(in: place), view: view))
         var look = RowLook(summary: summary, role: roles[place.mailbox])
         // Labels in the sidebar's order; the row has room for three.
-        look.labels = boxes.filter { $0.role == nil && summary.labels.contains($0.id) }.prefix(3).map(\.name)
+        look.labels = boxes.filter { $0.role == nil && summary.labels.contains($0.id) }.prefix(3).map { RowLabel(id: $0.id, name: $0.name, color: $0.color) }
         if searchingEverywhere {
             // Each row's own folder says where it is.
             look.place = mailbox(place)?.name

@@ -266,7 +266,7 @@ struct RowLook {
     /// The role of the mailbox it's shown from (nil for a label).
     var role: String?
     /// Labels to show by the subject, three at most.
-    var labels: [String] = []
+    var labels: [RowLabel] = []
     var inboxChip: Bool
     /// Where it lives, when the list mixes places: its folder (searching all mail) or its account (All Inboxes).
     var place: String?
@@ -357,7 +357,7 @@ struct ConversationRow: View {
         if look.inboxChip { parts.append("In Inbox") }
         if email.nudged == true { parts.append(email.receivedAt.map { "No reply, sent \(snoozedText($0))" } ?? "No reply") }
         if let code = email.code, !code.isEmpty { parts.append("Code \(code)") }
-        if !look.labels.isEmpty { parts.append("Labels " + look.labels.joined(separator: ", ")) }
+        if !look.labels.isEmpty { parts.append("Labels " + look.labels.map(\.name).joined(separator: ", ")) }
         if let place = look.place { parts.append("In \(place)") }
         parts.append(look.wakes.map { "Comes back \(snoozedText($0))" } ?? look.sends.map { "Goes out \(ListDate.short($0))" } ?? ListDate.short(email.receivedAt))
         if let preview = email.preview, !preview.isEmpty { parts.append(preview) }
@@ -408,7 +408,7 @@ private struct RowSubject: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 4) {
             if look.inboxChip { Chip(text: "Inbox") }
-            ForEach(look.labels, id: \.self) { Chip(text: $0) }
+            ForEach(look.labels) { Chip(text: $0.name, tint: $0.color.map(Color.init(labelHex:))) }
             Text(subject)
                 .font(.subheadline.weight(look.summary.unread ? .semibold : .regular))
                 .foregroundStyle(quiet ? HierarchicalShapeStyle.secondary : .primary)
@@ -456,6 +456,8 @@ private struct RowDate: View {
 /// A small grey tag: the Inbox, a label, or where a row lives.
 private struct Chip: View {
     let text: String
+    /// A label's colour: the chip is filled with it (lightly) instead of grey.
+    var tint: Color?
 
     var body: some View {
         Text(text)
@@ -463,7 +465,20 @@ private struct Chip: View {
             .foregroundStyle(.secondary)
             .lineLimit(1)
             .padding(.horizontal, 5)
-            .background(.quaternary.opacity(0.6), in: Capsule())
+            .background(fill, in: Capsule())
+    }
+
+    private var fill: AnyShapeStyle {
+        guard let tint else { return AnyShapeStyle(HierarchicalShapeStyle.quaternary.opacity(0.6)) }
+        return AnyShapeStyle(tint.opacity(0.28))
+    }
+}
+
+extension Color {
+    /// A label's "#rrggbb" (grey when it isn't one).
+    init(labelHex hex: String) {
+        let rgb = LabelColor.rgb(hex) ?? (r: 0.5, g: 0.5, b: 0.5)
+        self.init(red: rgb.r, green: rgb.g, blue: rgb.b)
     }
 }
 
@@ -508,6 +523,7 @@ struct MessageActions: View {
             Menu("Snooze") { SnoozeChoices(store: store, ids: ids) }
         }
         if store.offersMoveToTab { MoveToTabMenu(ids: ids) }
+        ThreadActionItems(store: store, ids: ids)
         if let ref = store.selectedMailbox, ref != .allInboxes {
             Menu("Labels") {
                 ForEach(store.labels(in: ref)) { label in

@@ -268,6 +268,7 @@ struct MailCommands: Commands {
                 .disabled(selection.isEmpty)
             Menu("Snooze") { SnoozeChoices(store: store, ids: selection) }
             .disabled(selection.isEmpty || !store.canSnooze(selection))
+            ThreadActionItems(store: store, ids: selection)
         }
     }
 }
