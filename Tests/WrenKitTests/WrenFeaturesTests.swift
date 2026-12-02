@@ -106,4 +106,28 @@ final class WrenFeaturesTests: XCTestCase {
         let kept = try JSONDecoder().decode(Mailbox.self, from: JSONEncoder().encode(label))
         XCTAssertEqual(kept.color, "#0a7ea4")
     }
+
+    func testSettingsThatFollowTheAccount() throws {
+        let json: JSON = [
+            "id": "singleton", "defaultFrom": "", "signature": "", "signatures": [:], "signatureOnReplies": true,
+            "undoSendSeconds": 10, "showImages": "ask", "inboxTabs": true, "senderPictures": false,
+            "forwardingTo": "ada@elsewhere.example", "sendingPaused": false, "retention": ["trashDays": 30, "spamDays": 14],
+        ]
+        let prefs = try json.decode(Preferences.self)
+        XCTAssertEqual(prefs.undoSendSeconds, 10)
+        XCTAssertEqual(prefs.inboxTabs, true)
+        XCTAssertEqual(prefs.forwardingTo, "ada@elsewhere.example")
+        XCTAssertEqual(prefs.retention, Preferences.Retention(trashDays: 30, spamDays: 14))
+        var changed = prefs
+        changed.undoSendSeconds = 45
+        changed.showImages = "always"
+        changed.forwardingTo = nil
+        // Only what changed, and never what's changed on the web only.
+        XCTAssertEqual(changed.patch(from: prefs), ["undoSendSeconds": 30, "showImages": "always"])
+        // An older server has none of them: nothing to send, and the Mac's own settings stand in.
+        let old = try (["defaultFrom": "", "signature": ""] as JSON).decode(Preferences.self)
+        XCTAssertNil(old.undoSendSeconds)
+        XCTAssertNil(old.inboxTabs)
+        XCTAssertEqual(old.patch(from: old), [:])
+    }
 }
