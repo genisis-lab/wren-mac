@@ -54,7 +54,7 @@ extension MailStore {
 
     /// What was written in a draft, without the signature and the quoted or forwarded text, as HTML for a reply
     /// ("" when nothing was written).
-    static func writtenHTML(of draft: Draft) -> String {
+    nonisolated static func writtenHTML(of draft: Draft) -> String {
         var mine = draft.html ?? Draft.html(fromText: draft.ownText)
         for marker in ["<div class=\"wren-quote\"", "<div class=\"wren-forward\"", "<div class=\"wren-signature\""] {
             if let r = mine.range(of: marker) { mine = String(mine[..<r.lowerBound]) }
@@ -64,7 +64,7 @@ extension MailStore {
     }
 
     /// A name to start from: the subject without "Re:" or "Fwd:", at most 60 characters.
-    static func suggestedReplyName(_ subject: String) -> String {
+    nonisolated static func suggestedReplyName(_ subject: String) -> String {
         var name = subject.trimmingCharacters(in: .whitespacesAndNewlines)
         while let r = name.range(of: #"^(re|fwd?)\s*:\s*"#, options: [.regularExpression, .caseInsensitive]) {
             name = String(name[r.upperBound...])
@@ -73,12 +73,12 @@ extension MailStore {
     }
 
     /// A reply's text as the Mac edits it: plain, without tags.
-    static func replyText(_ html: String) -> String {
+    nonisolated static func replyText(_ html: String) -> String {
         plainText(fromHTML: html).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// Plain text as simple HTML: &, < and > escaped, each line a div (an empty line a div with a break).
-    static func replyHTML(fromText text: String) -> String {
+    nonisolated static func replyHTML(fromText text: String) -> String {
         let lines = text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
         return lines.map { line in
             let safe = line.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;")
