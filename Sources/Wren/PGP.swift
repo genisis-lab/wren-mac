@@ -108,6 +108,36 @@ final class PGP {
         return info
     }
 
+    /// A private key from the person (a backup file, or one just made), opened with its passphrase and kept in the
+    /// keychain as `restore` keeps one. It is checked first, so a wrong passphrase keeps nothing.
+    func keep(_ login: Login, armored: String, passphrase: String) async throws -> KeyInfo {
+        let expected = generation(for: login.id)
+        let info = try describe(await call("unlock", [login.id, armored, passphrase]))
+        try await requireCurrent(expected, login: login.id)
+        do {
+            try Keychain.save(armored, username: login.username, server: login.client.server, kind: "PGP")
+        } catch {
+            kept[login.id] = armored
+        }
+        keys[login.id] = info
+        unlocked.insert(login.id)
+        return info
+    }
+
+    /// The armored private key kept on this Mac (still protected by its passphrase), to back it up.
+    func keptPrivateKey(_ login: Login) -> String? {
+        armored(login)
+    }
+
+    /// A new key protected by the passphrase: its armored private and public keys.
+    func generate(name: String, email: String, passphrase: String) async throws -> (privateKey: String, publicKey: String) {
+        let made = try await call("generateKey", [name, email, passphrase])
+        guard let r = made as? [String: Any], let priv = r["privateKey"] as? String, let pub = r["publicKey"] as? String else {
+            throw Failure("Wren’s PGP engine didn’t make a key")
+        }
+        return (priv, pub)
+    }
+
     func unlock(_ login: Login, passphrase: String) async throws {
         let expected = generation(for: login.id)
         guard let armored = armored(login) else { throw Failure("There’s no PGP key on this Mac. Restore yours in Settings → Encryption.") }
