@@ -334,6 +334,8 @@ final class MailStore {
         Spotlight.forget(login: login.id)
         queued.removeAll { $0.place.login == login.id }
         QueuedChange.save(queued)
+        // Messages waiting to send go too, unless Wren turned the app password down: then they wait for signing in again.
+        if message == nil { outbox.forget(login.id) }
         logins.removeAll { $0 === login }
         save()
         undoManager?.removeAllActions()
@@ -377,6 +379,7 @@ final class MailStore {
                     login.preferences = try? await login.client.preferences(account: personal.id)
                 }
                 await sendQueued(login)
+                sendOutbox(login)
                 connections += 1
                 guard !Task.isCancelled, self.login(login.id) === login else { return }
                 openPending()
@@ -847,6 +850,8 @@ final class MailStore {
     private(set) var queued: [QueuedChange] = QueuedChange.load()
     /// Goes up each time a sign-in connects to Wren, so message windows save then what they couldn't offline.
     private(set) var connections = 0
+    /// Messages sent while Wren couldn't be reached, waiting on this Mac to go out (see Outbox.swift).
+    let outbox = Outbox()
 
     static func isOffline(_ error: Error) -> Bool {
         guard let error = error as? URLError else { return false }

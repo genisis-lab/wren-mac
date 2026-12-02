@@ -566,15 +566,21 @@ struct ComposeView: View {
         error = nil
         Task {
             while copy.saving { try? await Task.sleep(for: .milliseconds(50)) }
+            // What goes, as far as it got, to keep if Wren can't be reached.
+            var waiting: Draft?
+            var savedAs: String?
             do {
                 // With Encrypt or Sign on, what's saved and sent is the PGP text; nil if the passphrase was cancelled.
                 guard var outgoing = try await store.sealed(draft, forSending: true) else {
                     busy = false
                     return
                 }
+                waiting = outgoing
                 // Saved first, so a failed send leaves the message in Drafts instead of losing it.
                 let copied = try await store.saveCopy(outgoing)
                 outgoing.adopt(copied)
+                waiting = outgoing
+                savedAs = copied.id
                 draft.adopt(copied)
                 saved = draft
                 copy.saved = copied
@@ -583,7 +589,17 @@ struct ComposeView: View {
                 done = true
                 dismiss()
             } catch {
-                self.error = error.localizedDescription + (draft.replaces == nil ? "" : " The message is in Drafts.")
+                if MailStore.isOffline(error), let waiting {
+                    // As on the web: it waits on this Mac and goes as soon as Wren can be reached (the sidebar says so).
+                    store.queueSend(waiting, at: date, savedAs: savedAs)
+                    done = true
+                    dismiss()
+                } else if MailStore.isOffline(error) {
+                    // Encrypting needs everyone's keys from Wren, so it can't be done offline.
+                    self.error = "You’re offline. Encrypted messages can be sent once you’re back online."
+                } else {
+                    self.error = error.localizedDescription + (draft.replaces == nil ? "" : " The message is in Drafts.")
+                }
             }
             busy = false
         }

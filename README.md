@@ -11,7 +11,9 @@ mail apps have to be turned on in Wren (Admin → Settings & policies → Securi
 - Opens with your mail showing, and shows what you've looked at when you're offline: the last list
   of each mailbox and the 150 conversations you opened most recently are kept on your Mac. What you
   move, read, star, mark as important, label or snooze offline is sent when Wren can be reached again
-  (even after quitting)
+  (even after quitting). So is a message you send offline, as on the web: the sidebar says how many are
+  waiting, and one Wren then refuses is left in Drafts with a note. Encrypting needs everyone's keys from
+  Wren, so offline the message window asks you to send an encrypted message once you're back online
 - Conversations, search as you type with the matching words marked (in the mailbox you're looking at,
   or All Mailboxes), and a reader that folds older messages
 - Rows as on the web: the last three people in the conversation ("me" for you, bold when they wrote

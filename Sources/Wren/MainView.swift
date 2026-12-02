@@ -168,6 +168,12 @@ struct Sidebar: View {
                 notes.append(Note(text: who + (waiting == 1 ? "1 change" : "\(waiting) changes") + " waiting for the connection", icon: "arrow.triangle.2.circlepath",
                                   help: "What you did offline is sent to Wren when it can be reached again."))
             }
+            // Messages sent offline, as on the web.
+            let unsent = store.outbox.count(login.id)
+            if unsent > 0 {
+                notes.append(Note(text: who + (unsent == 1 ? "1 message is" : "\(unsent) messages are") + " waiting to send", icon: "paperplane",
+                                  help: store.outbox.problem(login.id) ?? "Sent as soon as Wren can be reached again."))
+            }
             if let quota = login.quota, quota.fraction >= 0.9 {
                 let full = quota.fraction.formatted(.percent.precision(.fractionLength(0)))
                 notes.append(Note(text: who + "Storage is \(full) full. Delete large messages to keep getting mail.", icon: "externaldrive.badge.exclamationmark", help: storageText(quota)))
