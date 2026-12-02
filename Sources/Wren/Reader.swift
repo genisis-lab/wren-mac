@@ -158,7 +158,7 @@ struct MessageView: View {
     /// A message without PGP, its remote content hidden until asked for.
     @ViewBuilder
     private var plainMessage: some View {
-        let allowRemote = loadRemote || loadRemoteAlways
+        let allowRemote = loadRemote || store.loadsRemoteContent(in: windowPlace, own: loadRemoteAlways)
         let shown = shownHTML(allowRemote: allowRemote)
         let content = shown.content
         let pictureOrigin = shown.pictureOrigin

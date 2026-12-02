@@ -216,6 +216,11 @@ struct UndoSendBar: View {
                     .truncationMode(.middle)
                     .help(pending.draft.subject.isEmpty ? "No Subject" : pending.draft.subject)
                 Spacer(minLength: 0)
+                if store.canSendNow(pending) {
+                    Button("Send Now") { Task { await store.sendNow(pending) } }
+                        .controlSize(.small)
+                        .fixedSize()
+                }
                 Button("Undo") { Task { await store.undoSend(pending) } }
                     .controlSize(.small)
                     .fixedSize()

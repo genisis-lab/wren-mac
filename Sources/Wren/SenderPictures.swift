@@ -19,6 +19,12 @@ final class SenderPictures {
     private var entries: [String: Entry] = [:]
     private var inFlight: [String: Task<NSImage?, Never>] = [:]
 
+    /// Forget every picture, so the next look asks the server again (after the Sender pictures setting changes).
+    func clear() {
+        entries = [:]
+        inFlight = [:]
+    }
+
     /// The picture for an address in an account, or nil when there is none (or it can't be fetched now).
     func picture(for address: String, in place: MailboxRef?, store: MailStore) async -> NSImage? {
         guard let source = store.fileSource(in: place) else { return nil }
