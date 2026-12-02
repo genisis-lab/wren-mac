@@ -5,6 +5,7 @@ import { harness } from '../../tests/harness';
 import { ingest } from '../../src/server/mail/ingest';
 import { buildMime } from '../../src/server/mail/compose';
 import { all, get, run } from '../../src/server/db/index';
+import { config } from '../../src/server/config';
 
 // Wren with sample mail on http://127.0.0.1:8787, for the Mac app's screenshot run. Copied into a checkout of
 // genisis-lab/mail by .github/workflows/screenshots.yml; it writes the app password to .github/screens/creds.json.
@@ -143,6 +144,9 @@ it('serves Wren with sample mail', async () => {
   };
   await samMail({ from: { address: 'dorothy@example.com', name: 'Dorothy Vaughan' }, subject: 'FORTRAN workshop slides', date: at(0, 8), text: 'Sam, the slides for Thursday are ready. Can you check the exercises?\n\nDorothy' });
   await samMail({ from: { address: 'mary@example.com', name: 'Mary Jackson' }, subject: 'Wind tunnel booking', date: at(2, 14), text: 'Booked the tunnel for Tuesday at 10.' });
+  // The address the app signs in to, which the session's URLs must match: the app sends its password nowhere else.
+  // (The Worker learns it from each request; this test server calls the app directly, so it's set here.)
+  config.publicUrl = 'http://127.0.0.1:8787';
   fs.writeFileSync('.github/screens/creds.json', JSON.stringify({ key, key2 }));
   const server = http.createServer(async (req, res) => {
     const chunks: Buffer[] = [];
