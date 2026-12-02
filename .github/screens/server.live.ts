@@ -85,6 +85,38 @@ it('serves Wren with sample mail', async () => {
   }
   // A saved contact, for address suggestions (servers with JMAP Contacts).
   await h.call('POST', '/api/contacts', { email: 'grace.hopper@navy.example', name: 'Grace Brewster Hopper' });
+  // For a newer Wren (its JMAP extension lists "features"): inbox tabs, a one-time code, mail that fakes your own
+  // domain, spam with its reasons, sent mail with a private link and a follow-up nudge, and saved replies.
+  try {
+    const uid = get<{ id: number }>('SELECT id FROM users WHERE email = ?', ['admin@wren.test'])!.id;
+    const grace = [{ address: 'grace@example.com', name: 'Grace Hopper' }];
+    const maria = [{ address: 'maria@example.net', name: 'Maria Lopez' }];
+    await mail({ from: { address: 'no-reply@accounts.example', name: 'Example Accounts' }, subject: 'Your sign-in code', date: at(0, 8), text: 'Your sign-in code is 482913. It expires in 10 minutes.' });
+    await mail({ from: { address: 'it@wren.test', name: 'IT Desk' }, subject: 'Your password expires today', date: at(0, 6), text: 'Sign in at the link below today to keep your account.' });
+    await mail({ from: { address: 'prize@lucky-draw.example', name: 'Lucky Draw' }, subject: 'You have won a cruise', date: at(1, 3), text: 'Claim your prize now.' });
+    // Mail from your own address doesn't come in this way, so these two arrive from the other person and become Ada's below.
+    await mail({ from: grace[0], subject: 'Salary review notes', date: at(1, 9), text: 'Grace, the notes for Thursday. The link stops working in a week.' });
+    await mail({ from: maria[0], subject: 'Contract draft for review', date: at(4, 10), text: 'Maria, could you look at the contract draft by Friday?' });
+    const id = (subject: string) => get<{ id: number }>('SELECT id FROM messages WHERE user_id = ? AND subject = ?', [uid, subject])!.id;
+    run("UPDATE messages SET category = 'promotions' WHERE user_id = ? AND subject IN ('Your spring catalogue', 'This week: variable fonts, explained')", [uid]);
+    run("UPDATE messages SET category = 'updates' WHERE user_id = ? AND subject IN ('Confirm your statement', 'Your sign-in code')", [uid]);
+    run("UPDATE messages SET otp = '482913' WHERE id = ?", [id('Your sign-in code')]);
+    run(`UPDATE messages SET auth_results = '{"spf":"fail","dkim":"none","dmarc":"fail"}' WHERE id = ?`, [id('Your password expires today')]);
+    run(`UPDATE messages SET folder = 'spam', spam_score = 8.4, auth_results = '{"spf":"softfail","dkim":"none","dmarc":"none","reasons":"New sender domain; links to a lookalike site"}' WHERE id = ?`, [id('You have won a cruise')]);
+    for (const [subject, to] of [['Salary review notes', grace], ['Contract draft for review', maria]] as const) {
+      run("UPDATE messages SET direction = 'out', folder = 'sent', is_read = 1, from_addr = 'admin@wren.test', from_name = 'Ada Admin', to_json = ? WHERE id = ?", [JSON.stringify(to), id(subject)]);
+    }
+    run('INSERT INTO private_links (user_id, message_id, days, expires_at, created_at) VALUES (?, ?, 7, ?, ?)', [uid, id('Salary review notes'), Date.now() + 6 * day, Date.now() - day]);
+    run('UPDATE messages SET nudged_at = ? WHERE id = ?', [Date.now() - 3_600_000, id('Contract draft for review')]);
+    const wren = await h.app.request('/jmap/api', { method: 'POST', headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ using: ['urn:ietf:params:jmap:core', 'https://github.com/genisis-lab/mail/jmap'], methodCalls: [['Preferences/set', { accountId: 'u1', update: { singleton: { inboxTabs: true } } }, '0']] }) });
+    if (!JSON.stringify(await wren.json()).includes('"updated"')) throw new Error('inbox tabs not turned on');
+    for (const reply of [{ name: 'Thanks, got it', html: '<p>Thanks, got it. I’ll get back to you by Friday.</p>' }, { name: 'Out next week', html: '<p>I’m out next week. <b>Grace</b> can help while I’m away.</p>' }]) {
+      const r = await h.call('POST', '/api/me/saved-replies', reply);
+      if (r.status >= 300) throw new Error(JSON.stringify(r.body));
+    }
+  } catch (err) {
+    console.log('No mail for a newer Wren:', err);
+  }
   // Nearly full, so the storage warning shows.
   const used = get<{ used_bytes: number }>('SELECT used_bytes FROM users WHERE email = ?', ['admin@wren.test'])!.used_bytes;
   run('UPDATE users SET quota_bytes = ? WHERE email = ?', [Math.ceil(used / 0.93), 'admin@wren.test']);
