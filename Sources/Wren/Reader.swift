@@ -105,6 +105,8 @@ struct MessageView: View {
     @Environment(\.openWindow) private var openWindow
     @AppStorage("loadRemoteContent") private var loadRemoteAlways = false
     @State private var loadRemote = false
+    @State private var confirmingDelete = false
+    @State private var sendStatus: SendStatus?
 
     private var sender: EmailAddress? { email.from?.first }
 
@@ -116,6 +118,7 @@ struct MessageView: View {
             }
 
             if expanded {
+                sendStatusRow
                 if email.isDraft, let draft = store.editDraft(email, in: windowPlace) {
                     Button("Edit Draft") { openWindow(id: "compose", value: draft) }
                 }
@@ -130,6 +133,15 @@ struct MessageView: View {
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 14)
+        .task(id: email.id) { await watchSending() }
+        .confirmationDialog(deleteQuestion, isPresented: $confirmingDelete, titleVisibility: .visible) {
+            Button(store.isInTrash(email, in: windowPlace) ? "Delete Forever" : "Move to Trash", role: .destructive) {
+                Task { await store.deleteMessage(email, in: windowPlace) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(store.isInTrash(email, in: windowPlace) ? "You can’t undo this." : "The rest of the conversation stays where it is.")
+        }
     }
 
     /// A message without PGP, its remote content hidden until asked for.
@@ -181,6 +193,8 @@ struct MessageView: View {
                     }
                     recipients("To", email.to)
                     recipients("Cc", email.cc)
+                    recipients("Bcc", email.bcc)
+                    recipients("Reply-To", email.replyTo)
                 } else {
                     Text(email.preview ?? "").font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                 }
@@ -212,6 +226,10 @@ struct MessageView: View {
             Button("Reply All") { if let d = store.replyDraft(to: email, all: true, in: windowPlace) { openWindow(id: "compose", value: d) } }
             Button("Forward") { if let d = store.forwardDraft(of: email, in: windowPlace) { openWindow(id: "compose", value: d) } }
             Divider()
+            Button(email.isFlagged ? "Remove Star" : "Add Star") { Task { await store.toggleStar(of: email, in: windowPlace) } }
+            Button("Mark Unread from Here") { Task { await store.markUnread(email, in: windowPlace) } }
+            Button(store.isInTrash(email, in: windowPlace) ? "Delete Forever" : "Delete This Message", role: .destructive) { confirmingDelete = true }
+            Divider()
             Button("Raw Source") { if let key = store.sourceKey(of: email, in: windowPlace) { openWindow(id: "source", value: key) } }
                 .disabled(email.blobId == nil)
         } label: {
@@ -222,6 +240,73 @@ struct MessageView: View {
         .menuIndicator(.hidden)
         .fixedSize()
         .accessibilityLabel("Message actions")
+    }
+
+    /// The question before one message is deleted: in the Trash for good, elsewhere into the Trash.
+    private var deleteQuestion: String {
+        store.isInTrash(email, in: windowPlace) ? "Delete this message forever?" : "Move this message to the Trash?"
+    }
+
+    /// Where sending went wrong, or is still going (Sending…, or held until its time with Cancel), for mail you sent.
+    @ViewBuilder
+    private var sendStatusRow: some View {
+        switch sendStatus {
+        case .failed(let reply):
+            Label {
+                (Text("Not delivered.").bold() + Text(" " + reply)).textSelection(.enabled)
+            } icon: {
+                Image(systemName: "exclamationmark.octagon.fill").foregroundStyle(.red)
+            }
+            .font(.callout)
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(.red.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+        case .sending:
+            Label("Sending…", systemImage: "clock")
+                .font(.callout)
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
+        case .scheduled(let submission):
+            scheduledRow(submission)
+        case nil:
+            EmptyView()
+        }
+    }
+
+    private func scheduledRow(_ submission: Submission) -> some View {
+        HStack {
+            let when = submission.sendAt?.formatted(date: .complete, time: .shortened) ?? "later"
+            Label("Scheduled to send \(when)", systemImage: "calendar.badge.clock")
+            Spacer()
+            Button("Cancel") { cancelSend(submission) }
+                .accessibilityLabel("Cancel scheduled send")
+        }
+        .font(.callout)
+        .padding(10)
+        .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    /// Stop a scheduled message; it goes back to Drafts.
+    private func cancelSend(_ submission: Submission) {
+        guard let place = windowPlace ?? store.threadPlace else { return }
+        Task {
+            do {
+                try await store.cancelScheduled(submission, login: place.login, account: place.account, edit: false)
+                sendStatus = nil
+            } catch {
+                store.alert = error.localizedDescription
+            }
+        }
+    }
+
+    /// Look up how sending went, and look again every 3 seconds while it is still going out.
+    private func watchSending() async {
+        while !Task.isCancelled {
+            sendStatus = await store.sendStatus(of: email, in: windowPlace)
+            guard sendStatus == .sending else { return }
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+        }
     }
 }
 

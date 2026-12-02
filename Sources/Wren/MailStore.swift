@@ -1209,6 +1209,62 @@ final class MailStore {
         await refresh(groups.keys)
     }
 
+    // MARK: One message of a conversation
+
+    /// Add a star to one message of the open conversation, or take it off (the conversation's own star is the
+    /// newest message's).
+    func toggleStar(of email: Email, in only: MailboxRef? = nil) async {
+        await changeMessage(email, in: only) { _, _ in Patch.keyword("$flagged", !email.isFlagged) }
+    }
+
+    /// Mark just this message unread, as the web's Mark Unread from Here does.
+    func markUnread(_ email: Email, in only: MailboxRef? = nil) async {
+        await changeMessage(email, in: only) { _, _ in Patch.keyword("$seen", false) }
+    }
+
+    /// Move one message to the Trash; one already in the Trash is deleted for good.
+    func deleteMessage(_ email: Email, in only: MailboxRef? = nil) async {
+        guard let place = only ?? threadPlace, let login = login(place.login) else { return }
+        do {
+            let trash = mailbox(role: "trash", in: place)?.id
+            if let trash, email.mailboxIds[trash] == true {
+                try await login.client.destroy(account: place.account, ids: [email.id])
+            } else if let trash {
+                try await update([email], in: place) { Patch.move($0, to: trash, folders: folders(in: place)) }
+            }
+        } catch {
+            alert = error.localizedDescription
+        }
+        await refresh([place])
+    }
+
+    /// Whether this message is in the Trash (so deleting it is for good).
+    func isInTrash(_ email: Email, in only: MailboxRef? = nil) -> Bool {
+        guard let place = only ?? threadPlace, let trash = mailbox(role: "trash", in: place)?.id else { return false }
+        return email.mailboxIds[trash] == true
+    }
+
+    /// Patch one message on the server, then reload what's showing it.
+    private func changeMessage(_ email: Email, in only: MailboxRef?, _ patch: @escaping (Email, MailboxRef) -> JSON) async {
+        guard let place = only ?? threadPlace else { return }
+        do {
+            try await update([email], in: place) { patch($0, place) }
+        } catch {
+            alert = error.localizedDescription
+        }
+        await refresh([place])
+    }
+
+    // MARK: How sending went
+
+    /// How sending this message went, when you sent it (it's in Sent): not delivered, sending, or scheduled.
+    func sendStatus(of email: Email, in only: MailboxRef? = nil) async -> SendStatus? {
+        guard let place = only ?? threadPlace, let login = login(place.login), let sent = mailbox(role: "sent", in: place)?.id,
+              email.mailboxIds[sent] == true
+        else { return nil }
+        return try? await login.client.sendStatuses(account: place.account, emailIds: [email.id])[email.id]
+    }
+
     /// Whether every selected conversation has a star (so Add Star reads Remove Star).
     var selectionIsStarred: Bool {
         let rows = conversations.filter { selectedThreads.contains($0.id) }

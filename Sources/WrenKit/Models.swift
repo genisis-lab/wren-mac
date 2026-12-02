@@ -292,6 +292,14 @@ public struct Invite: Codable, Hashable, Sendable {
     public var rsvp: String?
     /// Whether it can be answered (sent by its organizer, not cancelled, and addressed to you).
     public var canReply: Bool?
+    /// The event's id, its notes, its video-call link (https), the organizer's time zone (such as "Europe/Berlin"),
+    /// everyone invited, and whether it repeats; as Wren's server reads them from the invitation.
+    public var uid: String?
+    public var description: String?
+    public var url: String?
+    public var timeZone: String?
+    public var attendees: [Person]?
+    public var recurring: Bool?
 
     public var isCancelled: Bool { method == "CANCEL" || status == "CANCELLED" }
     /// The answer sent from Wren, or else the one the invitation lists for you.

@@ -50,7 +50,12 @@ mail apps have to be turned on in Wren (Admin → Settings & policies → Securi
   plain-text copy, with pictures inline; replies, forwards and reopened drafts keep the HTML and its
   pictures. PGP mail is plain text, so with Encrypt or Sign on pictures go as attachments, as on the web
 - Calendar invitations show a card with what, when, where and who's asking, and Accept, Maybe and
-  Decline (with a comment) send your answer to the organizer
+  Decline (with a comment) send your answer to the organizer. The card also says who is going, when it
+  repeats and the organizer's time zone, and has Join (for a meeting link) and Add to Calendar
+- Each message in a conversation has its own menu: Add Star, Mark Unread from Here, Delete This Message
+  (Delete Forever in the Trash); the header shows Bcc and Reply-To when there are any
+- Mail you sent says how it went, as on the web: "Not delivered." with the server's reply, "Sending…", or
+  "Scheduled to send" with Cancel
 - Mailing-list mail has an Unsubscribe button: Wren asks the list or writes to it for you, as on the web
   (with a Wren server that has it)
 - Send as a private link that stops working after 1, 7 or 30 days, as on the web
