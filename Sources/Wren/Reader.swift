@@ -669,8 +669,16 @@ struct AttachmentList: View {
     @Environment(\.conversationPlace) private var windowPlace
     @FocusState private var selected: BodyPart?
     @State private var preview: URL?
+    @State private var keyNote: String?
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            grid
+            if let keyNote { Label(keyNote, systemImage: "key").font(.callout).foregroundStyle(.secondary) }
+        }
+    }
+
+    private var grid: some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 200), spacing: 8, alignment: .leading)], alignment: .leading, spacing: 8) {
             ForEach(files, id: \.self) { file in
                 let name = file.name ?? "Attachment"
@@ -704,6 +712,7 @@ struct AttachmentList: View {
                     Button("Open") { Task { await store.openAttachment(file, in: windowPlace) } }
                     Button("Quick Look") { quickLook(file) }
                     Button("Save to Downloads") { Task { await store.saveAttachment(file, in: windowPlace) } }
+                    if store.canSaveKey(file, in: windowPlace) { Button("Save Key") { saveKey(file) } }
                 }
                 .accessibilityElement(children: .combine)
                 .accessibilityAddTraits(.isButton)
@@ -712,6 +721,17 @@ struct AttachmentList: View {
             }
         }
         .quickLookPreview($preview)
+    }
+
+    /// Save an attached public key, and say what came of it.
+    private func saveKey(_ file: BodyPart) {
+        Task {
+            do {
+                keyNote = try await store.saveAttachedKey(file, in: windowPlace)
+            } catch {
+                keyNote = error.localizedDescription
+            }
+        }
     }
 
     /// Space opens Quick Look and closes it again.

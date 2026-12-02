@@ -389,6 +389,7 @@ struct EncryptionSettings: View {
                         Text("This server doesn’t offer PGP keys to mail apps.").foregroundStyle(.secondary)
                     }
                 }
+                if login.personal?.has(Feature.pgpKeys) == true { PgpKeySections(login: login, key: keys[login.id]) { keys[login.id] = $0 } }
             }
             if let problem {
                 Label(problem, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red)

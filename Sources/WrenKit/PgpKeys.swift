@@ -79,3 +79,14 @@ extension JMAPClient {
         return try published.decode(PgpKey.self)
     }
 }
+
+extension BodyPart {
+    /// Whether this attachment is someone's public key: the web's test (a key file type, or a .asc file that
+    /// isn't a signature or an encrypted message).
+    public var isPublicKeyFile: Bool {
+        if type.lowercased() == "application/pgp-keys" { return true }
+        let lower = (name ?? "").lowercased()
+        guard lower.hasSuffix(".asc"), lower != "signature.asc", lower != "encrypted.asc" else { return false }
+        return !type.lowercased().contains("pgp-signature") && !type.lowercased().contains("pgp-encrypted")
+    }
+}

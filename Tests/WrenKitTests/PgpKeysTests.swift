@@ -120,4 +120,14 @@ final class PgpKeysTests: XCTestCase {
             XCTAssertEqual(error as? JMAPError, .method("forbidden", "A different key is already backed up"))
         }
     }
+
+    func testWhichAttachmentsAreKeys() {
+        func part(_ name: String, _ type: String) -> BodyPart { BodyPart(size: 10, name: name, type: type) }
+        XCTAssertTrue(part("grace.bin", "application/pgp-keys").isPublicKeyFile)
+        XCTAssertTrue(part("Grace.ASC", "text/plain").isPublicKeyFile)
+        XCTAssertFalse(part("signature.asc", "text/plain").isPublicKeyFile)
+        XCTAssertFalse(part("encrypted.asc", "application/octet-stream").isPublicKeyFile)
+        XCTAssertFalse(part("x.asc", "application/pgp-signature").isPublicKeyFile)
+        XCTAssertFalse(part("photo.png", "image/png").isPublicKeyFile)
+    }
 }
