@@ -17,6 +17,9 @@ struct SettingsView: View {
             SignatureSettings()
                 .tabItem { Label("Signatures", systemImage: "signature") }
                 .tag("signatures")
+            SavedRepliesSettings()
+                .tabItem { Label("Saved Replies", systemImage: "doc.text") }
+                .tag("replies")
             OutOfOfficeSettings()
                 .tabItem { Label("Out of Office", systemImage: "airplane") }
                 .tag("vacation")

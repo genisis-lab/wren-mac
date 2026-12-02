@@ -36,6 +36,8 @@ final class Login: Identifiable {
     var quota: Quota?
     /// Wren's settings for its own account (default From, signatures), on servers that share them with apps.
     var preferences: Preferences?
+    /// Canned responses in its personal account (nil until loaded, or without Feature.savedReplies).
+    var savedReplies: [SavedReply]?
     /// Each account's messages waiting to go out (the Scheduled view, and its count), when the server has said.
     var scheduled: [String: [Submission]] = [:]
     /// The admin panel for this sign-in, when its person is an admin or helpdesk staff. Its unlock lives only in memory.

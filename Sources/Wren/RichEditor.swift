@@ -159,6 +159,12 @@ struct RichEditor: NSViewRepresentable {
           document.execCommand('insertHTML', false, '<img src="cid:' + esc(cid) + '" alt="' + esc(name) + '" style="max-width:100%">');
           send();
         },
+        // A saved reply's HTML where you were typing; the page runs no scripts, so it can't do anything but show.
+        insert(html) {
+          restore();
+          document.execCommand('insertHTML', false, html);
+          send();
+        },
         unpicture(cid) {
           for (const img of ed.querySelectorAll('img')) if (img.getAttribute('src') === 'cid:' + cid) img.remove();
           send();
@@ -324,6 +330,12 @@ final class EditorController {
         pictures[cid] = (data, type)
         if let view { view.window?.makeFirstResponder(view) }
         call("wrenEditor.picture(cid, name)", ["cid": cid, "name": name])
+    }
+
+    /// A saved reply's HTML where you were typing (at the caret, or replacing the selection).
+    func insertHTML(_ html: String) {
+        if let view { view.window?.makeFirstResponder(view) }
+        call("wrenEditor.insert(html)", ["html": html])
     }
 
     /// Takes a picture out of the text again (when it couldn't be uploaded).
