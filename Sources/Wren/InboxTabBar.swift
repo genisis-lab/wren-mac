@@ -121,6 +121,7 @@ struct RowExtras: View {
     var body: some View {
         if email.nudged == true { NudgeChip(sent: email.receivedAt) }
         if let code = email.code, !code.isEmpty { CodeChip(code: code) }
+        ParcelChip(threadId: email.threadId)
     }
 }
 

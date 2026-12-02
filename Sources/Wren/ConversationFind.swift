@@ -43,6 +43,7 @@ struct ConversationMessages: View {
                             .padding(.horizontal, 20)
                             .padding(.top, 20)
                             .padding(.bottom, 4)
+                        ParcelCardRow(threadId: first.threadId)
                     }
                     ForEach(thread) { email in
                         // An invitation still waiting for an answer stays open, however old; while finding, all do.
