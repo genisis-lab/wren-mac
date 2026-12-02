@@ -113,6 +113,9 @@ struct MessageView: View {
     @State private var loadRemote = false
     @State private var confirmingDelete = false
     @State private var sendStatus: SendStatus?
+    @State private var showSafetyDetails = false
+    @State private var senderChoice: SenderChoice?
+    @State private var senderNote: String?
 
     private var sender: EmailAddress? { email.from?.first }
 
@@ -124,6 +127,7 @@ struct MessageView: View {
             }
 
             if expanded {
+                safetyBlock
                 sendStatusRow
                 if email.isDraft, let draft = store.editDraft(email, in: windowPlace) {
                     Button("Edit Draft") { openWindow(id: "compose", value: draft) }
@@ -140,6 +144,7 @@ struct MessageView: View {
         .padding(.horizontal, 20)
         .padding(.vertical, 14)
         .task(id: email.id) { await watchSending() }
+        .modifier(SenderChoiceAlert(choice: $senderChoice, note: $senderNote, email: email, place: windowPlace))
         .confirmationDialog(deleteQuestion, isPresented: $confirmingDelete, titleVisibility: .visible) {
             Button(store.isInTrash(email, in: windowPlace) ? "Delete Forever" : "Move to Trash", role: .destructive) {
                 Task { await store.deleteMessage(email, in: windowPlace) }
@@ -213,6 +218,10 @@ struct MessageView: View {
                     recipients("Cc", email.cc)
                     recipients("Bcc", email.bcc)
                     recipients("Reply-To", email.replyTo)
+                    if let safety = store.safety(of: email, in: windowPlace) {
+                        SafetyHeaderLine(safety: safety, showDetails: $showSafetyDetails)
+                        if showSafetyDetails { SafetyDetails(safety: safety) }
+                    }
                 } else {
                     Text(email.preview ?? "").font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                 }
@@ -247,6 +256,13 @@ struct MessageView: View {
             Button(email.isFlagged ? "Remove Star" : "Add Star") { Task { await store.toggleStar(of: email, in: windowPlace) } }
             Button("Mark Unread from Here") { Task { await store.markUnread(email, in: windowPlace) } }
             Button(store.isInTrash(email, in: windowPlace) ? "Delete Forever" : "Delete This Message", role: .destructive) { confirmingDelete = true }
+            if store.canReport(email, in: windowPlace) {
+                Divider()
+                Button("Report Phishing") { senderChoice = .report }
+                if let address = sender?.email {
+                    Button("Block \(address)") { senderChoice = .block(address) }
+                }
+            }
             Divider()
             Button("Raw Source") { if let key = store.sourceKey(of: email, in: windowPlace) { openWindow(id: "source", value: key) } }
                 .disabled(email.blobId == nil)
@@ -265,15 +281,33 @@ struct MessageView: View {
         store.isInTrash(email, in: windowPlace) ? "Delete this message forever?" : "Move this message to the Trash?"
     }
 
+    /// The safety banners, the private-link card, and what an action just did.
+    @ViewBuilder
+    private var safetyBlock: some View {
+        if let safety = store.safety(of: email, in: windowPlace) {
+            SafetyBanners(safety: safety, address: sender?.email ?? "")
+        }
+        if let link = email.privateLink, store.showsPrivateLink(email, in: windowPlace) {
+            PrivateLinkCard(email: email, link: link, choice: $senderChoice)
+        }
+        if let note = senderNote {
+            Label(note, systemImage: "checkmark.circle").font(.callout).foregroundStyle(.secondary)
+        }
+    }
+
     /// Where sending went wrong, or is still going (Sending…, or held until its time with Cancel), for mail you sent.
     @ViewBuilder
     private var sendStatusRow: some View {
         switch sendStatus {
         case .failed(let reply):
-            Label {
-                (Text("Not delivered.").bold() + Text(" " + reply)).textSelection(.enabled)
-            } icon: {
-                Image(systemName: "exclamationmark.octagon.fill").foregroundStyle(.red)
+            HStack {
+                Label {
+                    (Text("Not delivered.").bold() + Text(" " + reply)).textSelection(.enabled)
+                } icon: {
+                    Image(systemName: "exclamationmark.octagon.fill").foregroundStyle(.red)
+                }
+                Spacer()
+                if store.canRetry(in: windowPlace) { Button("Retry") { retryDelivery() } }
             }
             .font(.callout)
             .padding(10)
@@ -303,6 +337,14 @@ struct MessageView: View {
         .font(.callout)
         .padding(10)
         .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    /// Try delivering again, then look at how it went.
+    private func retryDelivery() {
+        Task {
+            guard await store.retryDelivery(email, in: windowPlace) else { return }
+            await watchSending()
+        }
     }
 
     /// Stop a scheduled message; it goes back to Drafts.
