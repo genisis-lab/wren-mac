@@ -1491,8 +1491,13 @@ final class MailStore {
 
     func newDraft(to: String = "") -> Draft? {
         guard let place = writingPlace else { return nil }
-        let from = login(place.login)?.preferences?.defaultFrom
+        let from = defaultFrom(place)
         return draft(in: place) { .new(account: $0, identity: Identity.preferred(from, among: $1), to: to) }
+    }
+
+    /// The Default From chosen in Preferences, for the login of `place`.
+    private func defaultFrom(_ place: MailboxRef?) -> String? {
+        login(place?.login)?.preferences?.defaultFrom
     }
 
     /// Whether replies and forwards in this place get the signature (Wren's setting; on when the server doesn't say).
@@ -1504,13 +1509,13 @@ final class MailStore {
     func replyDraft(to email: Email? = nil, all: Bool, in place: MailboxRef? = nil) -> Draft? {
         guard let email = email ?? replyTarget else { return nil }
         let signature = signsReplies(place ?? threadPlace)
-        return encrypted(email) { email in draft(in: place ?? threadPlace) { .reply(to: email, all: all, account: $0, identities: $1, signature: signature) } }
+        return encrypted(email) { email in draft(in: place ?? threadPlace) { .reply(to: email, all: all, account: $0, identities: $1, signature: signature, defaultFrom: defaultFrom(place ?? threadPlace)) } }
     }
 
     func forwardDraft(of email: Email? = nil, in place: MailboxRef? = nil) -> Draft? {
         guard let email = email ?? replyTarget else { return nil }
         let signature = signsReplies(place ?? threadPlace)
-        return encrypted(email) { email in draft(in: place ?? threadPlace) { .forward(email, account: $0, identities: $1, signature: signature) } }
+        return encrypted(email) { email in draft(in: place ?? threadPlace) { .forward(email, account: $0, identities: $1, signature: signature, defaultFrom: defaultFrom(place ?? threadPlace)) } }
     }
 
     /// Answering encrypted mail: quoted as it was decrypted (when it was), and encrypted again by default.
@@ -1603,7 +1608,7 @@ final class MailStore {
 
     /// How long a message waits before it goes, so it can be undone (0: straight away).
     static var undoSendSeconds: Int {
-        UserDefaults.standard.object(forKey: "undoSendSeconds") as? Int ?? 10
+        UserDefaults.standard.object(forKey: "undoSendSeconds") as? Int ?? 5
     }
 
     /// Stop a message held for Undo Send and open it again to keep writing.
@@ -1692,6 +1697,11 @@ final class MailStore {
         login(of: draft)?.accounts.first { $0.id == draft.accountId }?.hasWren == true
     }
 
+    /// False for a shared mailbox you can only read.
+    func canSend(_ draft: Draft) -> Bool {
+        login(of: draft)?.accounts.first { $0.id == draft.accountId }?.canSend != false
+    }
+
     // MARK: Invitations
 
     /// Whether the conversation being read is in an account that can send (not a shared mailbox you can only read).
@@ -1774,8 +1784,9 @@ final class MailStore {
 
     private func openPending() {
         guard let openWindow, !pendingLinks.isEmpty, let login = logins.first, let personal = login.personal, let identities = login.identities[personal.id] else { return }
+        let from = Identity.preferred(login.preferences?.defaultFrom, among: identities)
         for link in pendingLinks where !link.isFileURL {
-            var d = Draft.mailto(link, account: personal.id, identity: identities.first)
+            var d = Draft.mailto(link, account: personal.id, identity: from)
             d.login = login.id
             openWindow(id: "compose", value: d)
         }
@@ -1783,7 +1794,7 @@ final class MailStore {
         pendingLinks = []
         NSApp.activate()
         guard !files.isEmpty else { return }
-        var message = Draft.new(account: personal.id, identity: identities.first)
+        var message = Draft.new(account: personal.id, identity: from)
         message.login = login.id
         let draft = message
         Task {
@@ -1973,7 +1984,7 @@ final class MailStore {
     private func quickReply(_ text: String, to threadId: String, in place: MailboxRef) async {
         guard let emails = try? await login(place.login)?.client.conversation(account: place.account, threadId: threadId),
               let email = emails.last(where: { !$0.isDraft }),
-              var reply = draft(in: place, { .reply(to: email, all: false, account: $0, identities: $1) })
+              var reply = draft(in: place, { .reply(to: email, all: false, account: $0, identities: $1, defaultFrom: defaultFrom(place)) })
         else {
             alert = "Wren couldn’t reach the server to send your reply: “\(text)”"
             return

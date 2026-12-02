@@ -384,6 +384,11 @@ public struct VacationResponse: Codable, Hashable, Sendable {
     public var isEnabled = false
     public var fromDate: Date?
     public var toDate: Date?
+
+    /// The "last day" you pick runs to the end of that day, 23:59:59 local time, as on the web.
+    public static func endOfDay(_ date: Date, calendar: Calendar = .current) -> Date {
+        calendar.date(bySettingHour: 23, minute: 59, second: 59, of: date) ?? date
+    }
     public var subject: String?
     public var textBody: String?
 

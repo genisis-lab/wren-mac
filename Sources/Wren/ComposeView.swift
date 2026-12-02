@@ -68,8 +68,10 @@ struct ComposeView: View {
         address(focus).map { Addresses.typing($0.wrappedValue) } ?? ""
     }
 
+    private var mayWrite: Bool { store.canSend(draft) }
+
     private var canSend: Bool {
-        !busy && uploading == 0 && ((try? draft.recipients.isEmpty) == false) && !(draft.encrypt == true && !missingKeys.isEmpty)
+        mayWrite && !busy && uploading == 0 && ((try? draft.recipients.isEmpty) == false) && !(draft.encrypt == true && !missingKeys.isEmpty)
     }
 
     private var usesPGP: Bool { draft.encrypt == true || draft.sign == true }
@@ -143,7 +145,7 @@ struct ComposeView: View {
                 } label: {
                     if busy { ProgressView().controlSize(.small) } else { Label("Send", systemImage: "paperplane.fill") }
                 }
-                .help("Send (⇧⌘D)")
+                .help(mayWrite ? "Send (⇧⌘D)" : "You can read this shared mailbox, but not send from it")
                 .keyboardShortcut("d", modifiers: [.command, .shift])
                 .disabled(!canSend)
                 Menu {
@@ -151,11 +153,14 @@ struct ComposeView: View {
                         Button("Send \(choice.title)") { send(at: choice.date) }
                     }
                     Divider()
-                    Button("Send Later…") { scheduling = true }
+                    Button("Send Later…") {
+                        sendAt = max(sendAt, Date.now.addingTimeInterval(3600))
+                        scheduling = true
+                    }
                 } label: {
                     Label("Send Later", systemImage: "clock")
                 }
-                .help("Send Later")
+                .help(mayWrite ? "Send Later" : "You can read this shared mailbox, but not send from it")
                 .disabled(!canSend)
             }
             ToolbarItemGroup(placement: .primaryAction) {
@@ -213,7 +218,7 @@ struct ComposeView: View {
             let after = Draft.signatureInner(list.first { $0.id == new })
             // A reply or forward started without one (Settings → Signatures) doesn't get one now.
             let html = draft.html ?? ""
-            if html.contains("<div class=\"wren-quote\""), !html.contains("<div class=\"wren-signature\"") { return }
+            if html.contains("<div class=\"wren-quote\"") || html.contains("<div class=\"wren-forward\""), !html.contains("<div class=\"wren-signature\"") { return }
             if before != after { editor.setSignature(after) }
         }
         .background { autosaving }
@@ -238,7 +243,7 @@ struct ComposeView: View {
         Menu {
             Picker("Send as Private Link", selection: $draft.privateLinkDays) {
                 Text("Off").tag(Int?.none)
-                ForEach([1, 7, 30], id: \.self) { Text($0 == 1 ? "For 1 Day" : "For \($0) Days").tag(Int?.some($0)) }
+                ForEach([(7, "1 Week"), (1, "1 Day"), (30, "1 Month")], id: \.0) { Text($0.1).tag(Int?.some($0.0)) }
             }
             .pickerStyle(.inline)
         } label: {
@@ -278,6 +283,9 @@ struct ComposeView: View {
     /// What the options do to this message, said plainly.
     @ViewBuilder
     private var notes: some View {
+        if !mayWrite {
+            note("You can read this shared mailbox, but not send from it.", "lock", .orange)
+        }
         if let days = draft.privateLinkDays {
             note("Sends as a private link that stops working after \(days == 1 ? "1 day" : "\(days) days").", "link")
         }
@@ -754,7 +762,7 @@ struct ScheduleSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("Send Later").font(.headline)
-            DatePicker("Send at", selection: $date, in: Date.now..., displayedComponents: [.date, .hourAndMinute])
+            DatePicker("Send at", selection: $date, in: Date.now.addingTimeInterval(60)..., displayedComponents: [.date, .hourAndMinute])
                 .datePickerStyle(.graphical)
                 .labelsHidden()
             HStack {

@@ -28,6 +28,11 @@ public enum JMAPError: Error, LocalizedError, Equatable {
 }
 
 public enum ServerAddress {
+    /// A page of Wren's settings on the web (`tab`: "security", "accounts"...), at https://<server>/settings/<tab>.
+    public static func settingsURL(server: URL, tab: String) -> URL? {
+        URL(string: "settings/\(tab)", relativeTo: server)?.absoluteURL
+    }
+
     /// The server's base URL from what someone typed ("mail.example.com", "https://mail.example.com/inbox").
     /// Only https, except on this Mac, so an app password never crosses the network in the clear.
     public static func url(from text: String) -> URL? {
