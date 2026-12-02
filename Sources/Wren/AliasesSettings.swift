@@ -26,7 +26,7 @@ struct AliasesSettings: View {
             noteLabel
         }
         .formStyle(.grouped)
-        .frame(minHeight: 360)
+        .frame(minHeight: 480)
         .task(id: login?.id ?? "") { await model.load(login, store: store) }
         .sheet(isPresented: $addingSignUp) {
             SignUpAddressSheet(model: model, login: login, done: show)

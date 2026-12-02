@@ -140,7 +140,7 @@ it('serves Wren with sample mail', async () => {
     };
     const hour = 3_600_000;
     const today = Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), new Date().getUTCDate());
-    await seed('event', '/api/calendar/events', { title: 'Planning review', start: today + 2 * day + 14 * hour, end: today + 2 * day + 15 * hour, location: 'Room 4' });
+    await seed('event', '/api/calendar/events', { title: 'Design review', start: today + 2 * day + 14 * hour, end: today + 2 * day + 15 * hour, location: 'Room 4' });
     await seed('event', '/api/calendar/events', { title: 'Team offsite', allDay: true, start: today + 9 * day, end: today + 11 * day });
     await seed('group', '/api/contacts/groups', { name: 'Team', members: [{ address: 'grace@example.com', name: 'Grace Hopper' }, { address: 'maria@example.net', name: 'Maria Lopez' }] });
     await seed('saved search', '/api/me/saved-searches', { name: 'With attachments', query: 'has:attachment' });

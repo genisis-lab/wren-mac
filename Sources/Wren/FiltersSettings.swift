@@ -20,7 +20,7 @@ struct FiltersSettings: View {
             if login?.personal?.has(Feature.blocked) == true { blockedSection(login) }
         }
         .formStyle(.grouped)
-        .frame(minHeight: 360)
+        .frame(minHeight: 480)
         .task(id: login?.id ?? "") { await model.load(login, store: store) }
         .sheet(item: $editing) { edit in
             FilterEditor(edit: edit, labels: labels(login)) { await save(edit, in: login, filter: $0) }

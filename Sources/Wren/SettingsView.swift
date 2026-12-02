@@ -41,7 +41,8 @@ struct SettingsView: View {
                 .tabItem { Label("Encryption", systemImage: "lock") }
                 .tag("encryption")
         }
-        .frame(width: 460)
+        // Wide enough for every tab's button, so none hides behind the toolbar's ».
+        .frame(width: 660)
     }
 }
 
@@ -396,7 +397,7 @@ struct EncryptionSettings: View {
             }
         }
         .formStyle(.grouped)
-        .frame(minHeight: 360)
+        .frame(minHeight: 480)
         .task(id: store.logins.map(\.id)) {
             for login in store.logins { keys[login.id] = await PGP.shared.key(login) }
         }
