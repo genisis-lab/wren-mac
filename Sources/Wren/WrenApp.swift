@@ -58,6 +58,15 @@ struct WrenApp: App {
         .defaultSize(width: 1080, height: 700)
         .commandsRemoved()
         .handlesExternalEvents(matching: [])
+
+        // Opened from Window → Contacts (only when a sign-in keeps contacts).
+        Window("Contacts", id: "contacts") {
+            ContactsWindow()
+                .environment(store)
+        }
+        .defaultSize(width: 860, height: 560)
+        .commandsRemoved()
+        .handlesExternalEvents(matching: [])
     }
 }
 
@@ -178,6 +187,12 @@ struct MailCommands: Commands {
             if store.logins.contains(where: { $0.adminRole != nil }) {
                 Button("Admin Panel…") { openWindow(id: "admin") }
                     .keyboardShortcut("a", modifiers: [.command, .option])
+            }
+        }
+        CommandGroup(before: .windowList) {
+            if store.anyLogin(has: Feature.contacts) {
+                Button("Contacts") { openWindow(id: "contacts") }
+                    .keyboardShortcut("c", modifiers: [.command, .option])
             }
         }
         CommandGroup(replacing: .printItem) { PrintCommand(store: store) }

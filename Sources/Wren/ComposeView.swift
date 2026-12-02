@@ -441,7 +441,7 @@ struct ComposeView: View {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(address.displayName).lineLimit(1)
                         if address.name?.isEmpty == false {
-                            Text(address.email).font(.caption).lineLimit(1).foregroundStyle(on ? AnyShapeStyle(.white.opacity(0.85)) : AnyShapeStyle(.secondary))
+                            Text(ContactGroups.shared.caption(for: address) ?? address.email).font(.caption).lineLimit(1).foregroundStyle(on ? AnyShapeStyle(.white.opacity(0.85)) : AnyShapeStyle(.secondary))
                         }
                     }
                     .foregroundStyle(on ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
@@ -470,7 +470,9 @@ struct ComposeView: View {
 
     private func accept(_ choice: EmailAddress) {
         guard let field = address(focus) else { return }
-        field.wrappedValue = Addresses.complete(field.wrappedValue, with: choice)
+        for person in ContactGroups.shared.members(of: choice) ?? [choice] {
+            field.wrappedValue = Addresses.complete(field.wrappedValue, with: person)
+        }
         suggestions = []
     }
 
