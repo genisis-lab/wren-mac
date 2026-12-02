@@ -63,36 +63,17 @@ struct PgpKeySections: View {
     @State private var backup: PgpBackup?
     @State private var loaded = false
     @State private var sheet: PgpKeySheet.Mode?
-    @State private var deleting: PgpKey?
-    @State private var deletingBackup = false
     @State private var busy = false
     @State private var note: String?
     @State private var problem: String?
 
     var body: some View {
-        Group {
-            Section("Your Key — \(login.username)") { ownRows }
-            Section("Other People’s Keys") { savedRows }
-            if note != nil || problem != nil { Section { messages } }
-        }
-        .task(id: login.id) { await reload() }
-        .sheet(item: $sheet) { mode in
-            PgpKeySheet(mode: mode, login: login) { text in finished(text) }
-        }
-        .confirmationDialog("Delete your encrypted server backup?", isPresented: $deletingBackup, titleVisibility: .visible) {
-            Button("Delete Backup", role: .destructive) { run { try await deleteBackup() } }
-        } message: {
-            Text("Other devices will need a copy of your private key to read encrypted mail.")
-        }
-        .confirmationDialog(
-            "Remove the key for \(deleting.map(Self.who) ?? "")?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
-            titleVisibility: .visible, presenting: deleting
-        ) { k in
-            Button("Delete", role: .destructive) { run { try await delete(k) } }
-        } message: { _ in
-            Text("You won’t be able to send them encrypted mail or check their signatures until you add it again.")
-        }
+        Section(ownTitle) { ownRows }
+        Section("Other People’s Keys") { savedRows }
+        if note != nil || problem != nil { Section { messages } }
     }
+
+    private var ownTitle: String { "Your Key — \(login.username)" }
 
     // MARK: Rows
 
@@ -101,15 +82,18 @@ struct PgpKeySections: View {
         if let problem { Label(problem, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red) }
     }
 
+    /// The first row also loads the keys and shows the sheets, so they hang off one view (not each section).
     @ViewBuilder private var ownRows: some View {
-        LabeledContent("Published", value: published == nil ? "Not published" : "Your public key is published")
+        LabeledContent("Published", value: publishedText)
+            .task(id: login.id) { await reload() }
+            .sheet(item: $sheet) { mode in PgpKeySheet(mode: mode, login: login) { finished($0) } }
         LabeledContent("Backup", value: backupText)
-        if key == nil { importAndCreate }
+        if key == nil { importAndCreate } else { keyFiles }
         HStack {
             Spacer()
             if busy { ProgressView().controlSize(.small) }
-            publishButton
-            backupButton
+            publishButtons
+            backupButtons
         }
     }
 
@@ -118,24 +102,47 @@ struct PgpKeySections: View {
             Spacer()
             Button("Import Your Key…") { sheet = .importOwn }
             Button("Create a Key…") { sheet = .create }
+                .disabled(backup != nil)
+                .help(createHelp)
         }
         .disabled(busy)
     }
 
-    @ViewBuilder private var publishButton: some View {
-        if published != nil {
-            Button("Stop Publishing") { run { try await stopPublishing() } }.disabled(busy)
-        } else if key != nil {
-            Button("Publish") { run { try await publish() } }.disabled(busy)
+    private var createHelp: String {
+        backup == nil ? "Make a new key, back it up to Wren and publish it." : "Restore your backed-up key above, or delete the backup first."
+    }
+
+    /// The web's Download and Copy buttons for the key on this Mac.
+    private var keyFiles: some View {
+        HStack {
+            Spacer()
+            Button("Copy Public Key") { copyPublicKey() }
+            Button("Save Public Key…") { savePublicKey() }
+            Button("Save Private Key…") { savePrivateKey() }
         }
     }
 
-    @ViewBuilder private var backupButton: some View {
+    @ViewBuilder private var publishButtons: some View {
+        if let key, published?.fingerprint != key.fingerprint {
+            Button(publishTitle) { run { try await publish() } }.disabled(busy)
+        }
+        if published != nil {
+            Button("Stop Publishing") { run { try await stopPublishing() } }.disabled(busy)
+        }
+    }
+
+    private var publishTitle: String { published == nil ? "Publish" : "Publish This Key Instead" }
+
+    @ViewBuilder private var backupButtons: some View {
         if let key, backup?.fingerprint != key.fingerprint {
             Button("Back Up to Wren") { run { try await backUp() } }.disabled(busy)
         }
         if backup != nil {
-            Button("Delete Backup") { deletingBackup = true }.disabled(busy)
+            ConfirmButton(
+                title: "Delete Backup", question: "Delete your encrypted server backup?",
+                detail: "Other devices will need a copy of your private key to read encrypted mail.", confirm: "Delete Backup"
+            ) { run { try await deleteBackup() } }
+            .disabled(busy)
         }
     }
 
@@ -163,11 +170,20 @@ struct PgpKeySections: View {
                 }
             }
             Spacer()
-            Button("Delete") { deleting = k }
+            ConfirmButton(
+                title: "Delete", question: "Remove the key for \(Self.who(k))?",
+                detail: "You won’t be able to send them encrypted mail or check their signatures until you add it again.", confirm: "Delete"
+            ) { run { try await delete(k) } }
         }
     }
 
     // MARK: Text
+
+    private var publishedText: String {
+        guard let published else { return "Not published" }
+        if let key, key.fingerprint != published.fingerprint { return "A different key is published" }
+        return "Your public key is published"
+    }
 
     private var backupText: String {
         guard let backup else { return "No encrypted backup" }
@@ -225,6 +241,43 @@ struct PgpKeySections: View {
         }
     }
 
+    private func copyPublicKey() {
+        guard let key else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(key.publicKey, forType: .string)
+        show("Public key copied")
+    }
+
+    private func savePublicKey() {
+        guard let key else { return }
+        save(key.publicKey, as: "\(login.username)-public-key.asc", done: "Public key saved")
+    }
+
+    /// The private key as kept on this Mac, still protected by its passphrase; only its owner can read the file.
+    private func savePrivateKey() {
+        guard let armored = PGP.shared.keptPrivateKey(login) else { return }
+        save(armored, as: "\(login.username)-private-key.asc", done: "Keep this file somewhere safe. It’s protected by your passphrase; never share it.", privately: true)
+    }
+
+    private func save(_ text: String, as name: String, done: String, privately: Bool = false) {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = name
+        panel.allowedContentTypes = [UTType(filenameExtension: "asc") ?? .plainText]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            try Data(text.utf8).write(to: url, options: .atomic)
+            if privately { try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path) }
+            show(done)
+        } catch {
+            problem = error.localizedDescription
+        }
+    }
+
+    private func show(_ text: String) {
+        note = text
+        problem = nil
+    }
+
     private func publish() async throws -> String {
         guard let account, let key else { throw NotConnected() }
         _ = try await login.client.setPgpPublished(armored: key.publicKey, account: account)
@@ -253,6 +306,25 @@ struct PgpKeySections: View {
         guard let account else { throw NotConnected() }
         try await login.client.deletePgpKey(id: k.id, account: account)
         return "Key removed"
+    }
+}
+
+/// A button that asks first, with the web's words.
+private struct ConfirmButton: View {
+    let title: String
+    let question: String
+    let detail: String
+    let confirm: String
+    let perform: () -> Void
+    @State private var asking = false
+
+    var body: some View {
+        Button(title) { asking = true }
+            .confirmationDialog(question, isPresented: $asking, titleVisibility: .visible) {
+                Button(confirm, role: .destructive, action: perform)
+            } message: {
+                Text(detail)
+            }
     }
 }
 
@@ -289,7 +361,13 @@ struct PgpKeySheet: View {
         }
         .padding(20)
         .frame(width: 460)
-        .onAppear { email = login.username }
+        .onAppear { fill() }
+    }
+
+    /// The web uses the person's own name and address for a new key.
+    private func fill() {
+        email = login.username
+        name = login.personal.flatMap { login.identities[$0.id]?.first?.name } ?? ""
     }
 
     private var title: String {
@@ -373,7 +451,7 @@ struct PgpKeySheet: View {
     private func choose() {
         let open = NSOpenPanel()
         let types = ["asc", "gpg", "txt", "key", "pgp"].compactMap { UTType(filenameExtension: $0) }
-        open.allowedContentTypes = types + [.plainText]
+        open.allowedContentTypes = types + [UTType.plainText]
         guard open.runModal() == .OK, let url = open.url else { return }
         guard let contents = try? String(contentsOf: url, encoding: .utf8) else {
             problem = "That file isn’t an armored (text) key. Export it as ASCII (.asc) and choose that."

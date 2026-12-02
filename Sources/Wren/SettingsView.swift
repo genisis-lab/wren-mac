@@ -396,7 +396,7 @@ struct EncryptionSettings: View {
             }
         }
         .formStyle(.grouped)
-        .fixedSize(horizontal: false, vertical: true)
+        .frame(minHeight: 360)
         .task(id: store.logins.map(\.id)) {
             for login in store.logins { keys[login.id] = await PGP.shared.key(login) }
         }
