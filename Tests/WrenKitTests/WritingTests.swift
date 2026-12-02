@@ -177,18 +177,20 @@ final class WritingTests: XCTestCase {
         XCTAssertEqual(plain, SavedDraft(id: "M9"))
     }
 
-    func testSavedFilesArePairedByNameAndSizeThenByPosition() {
+    func testSavedFilesArePairedByIDThenNameAndSizeThenPosition() {
         var d = Draft(accountId: "u1")
         d.files = [
             .init(blobId: "A1", name: "a.txt", type: "text/plain", size: 1),
             .init(blobId: "A2", name: "a.txt", type: "text/plain", size: 1),
-            .init(blobId: "A3", name: String(repeating: "n", count: 300), type: "text/plain", size: 9),
+            .init(blobId: "A9", name: String(repeating: "n", count: 300), type: "text/plain", size: 9),
         ]
-        let shortened = BodyPart(blobId: "B7", size: 9, name: String(repeating: "n", count: 255), type: "text/plain")
-        let copies = [BodyPart(blobId: "B5", size: 1, name: "a.txt", type: "text/plain"), BodyPart(blobId: "B6", size: 1, name: "a.txt", type: "text/plain")]
-        XCTAssertEqual(d.blobIds(savedAs: [shortened] + copies), ["A1": "B5", "A2": "B6", "A3": "B7"])
+        // A2 was uploaded since the last save, so it's still A2, listed (by id) before A1's copy. A9's name was
+        // shortened, so it goes by position.
+        let a = { (id: String) in BodyPart(blobId: id, size: 1, name: "a.txt", type: "text/plain") }
+        let shortened = BodyPart(blobId: "B8", size: 9, name: String(repeating: "n", count: 255), type: "text/plain")
+        XCTAssertEqual(d.blobIds(savedAs: [a("A2"), a("B5"), shortened]), ["A1": "B5", "A2": "A2", "A9": "B8"])
         // One that doesn't pair up keeps its id rather than taking another file's.
-        let picture = BodyPart(blobId: "B8", size: 4, name: "shot.png", type: "image/png", disposition: "inline", cid: "img-9@inline")
-        XCTAssertEqual(d.blobIds(savedAs: copies + [shortened, picture]), ["A1": "B5", "A2": "B6"])
+        let picture = BodyPart(blobId: "B4", size: 4, name: "shot.png", type: "image/png", disposition: "inline", cid: "img-9@inline")
+        XCTAssertEqual(d.blobIds(savedAs: [a("A2"), a("B5"), shortened, picture]), ["A1": "B5", "A2": "A2"])
     }
 }
