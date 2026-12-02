@@ -243,6 +243,19 @@ public actor JMAPClient {
         return try await send(URLRequest(url: url))
     }
 
+    /// A sender's picture (the server's profile picture, Gravatar or company logo), or nil when there is none (404).
+    /// Asked for with the app password, like a download. Nil too when the server has no pictures to give.
+    public func avatar(address: String, account: String) async throws -> Data? {
+        let session = try await currentSession()
+        guard let template = session.avatarUrl else { return nil }
+        guard let url = URL(string: expand(template, ["accountId": account, "address": address])) else { throw JMAPError.badResponse }
+        do {
+            return try await send(URLRequest(url: url))
+        } catch JMAPError.http(404, _) {
+            return nil
+        }
+    }
+
     #if canImport(Darwin)
     /// Listen to the push stream and call `onChange` whenever something changes on the server
     /// (once right away, too) with each changed account's new state. Returns when the server ends the stream,
