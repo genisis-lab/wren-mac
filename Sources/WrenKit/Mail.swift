@@ -16,8 +16,17 @@ let fullProperties = [
 ]
 
 extension JMAPClient {
+    /// What a Wren server shares with apps in this account beyond JMAP (none from other servers): see `Feature`.
+    func features(_ account: String) async throws -> Set<String> {
+        let session = try await currentSession()
+        guard session.capabilities[Capability.wren] != nil else { return [] }
+        return Set(session.accounts[account]?.accountCapabilities[Capability.wren]?["features"]?.array?.compactMap(\.string) ?? [])
+    }
+
     public func mailboxes(account: String) async throws -> [Mailbox] {
-        let r = try await call([("Mailbox/get", ["accountId": .string(account), "properties": ["name", "role", "sortOrder", "totalEmails", "unreadEmails", "totalThreads", "unreadThreads"]])])
+        let colors = try await features(account).contains(Feature.labelColors)
+        let properties: [String] = ["name", "role", "sortOrder", "totalEmails", "unreadEmails", "totalThreads", "unreadThreads"] + (colors ? ["color"] : [])
+        let r = try await call([("Mailbox/get", ["accountId": .string(account), "properties": .array(properties.map(JSON.string))])])
         return try (r[0]["list"] ?? []).decode([Mailbox].self).sorted { ($0.sortOrder, $0.name) < ($1.sortOrder, $1.name) }
     }
 
@@ -55,7 +64,8 @@ extension JMAPClient {
         // When snoozed mail comes back, from a server with the snooze extension (naming a property a server
         // doesn't know fails the request).
         let snooze = try await currentSession().capabilities[Capability.snooze] != nil
-        let properties = (listProperties.array ?? []) + (snooze ? ["snoozed"] : [])
+        let wren = try await features(account)
+        let properties = (listProperties.array ?? []) + (snooze ? ["snoozed"] : []) + Feature.listProperties(wren).map(JSON.string)
         var calls: [(String, JSON)] = [
             ("Email/query", [
                 "accountId": a, "filter": filter, "sort": [["property": "receivedAt", "isAscending": false]],
@@ -155,7 +165,8 @@ extension JMAPClient {
 
     /// Some messages as the list shows them (no bodies).
     public func emails(_ ids: [String], account: String) async throws -> [Email] {
-        try await emails(ids, account: account, properties: listProperties)
+        let wren = try await features(account)
+        return try await emails(ids, account: account, properties: .array((listProperties.array ?? []) + Feature.listProperties(wren).map(JSON.string)))
     }
 
     /// Some messages with just these properties, asked for in parts of as many as one /get takes.
@@ -176,6 +187,7 @@ extension JMAPClient {
         let session = try await currentSession()
         let wren = session.capabilities[Capability.wren] != nil ? session.accounts[account]?.accountCapabilities[Capability.wren] : nil
         let properties = fullProperties + (wren != nil ? ["invite"] : []) + (wren?["unsubscribe"]?.bool == true ? ["canUnsubscribe", "unsubscribed"] : [])
+            + Feature.readerProperties(Set(wren?["features"]?.array?.compactMap(\.string) ?? []))
         let r = try await call([
             ("Thread/get", ["accountId": a, "ids": [.string(threadId)]]),
             ("Email/get", [
