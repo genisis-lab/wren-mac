@@ -15,7 +15,7 @@ extension ParcelTone {
 }
 
 /// Open a link from a shipping email in the browser (web links only).
-func openParcelLink(_ url: URL) {
+@MainActor func openParcelLink(_ url: URL) {
     if ["http", "https"].contains(url.scheme?.lowercased() ?? "") { NSWorkspace.shared.open(url) }
 }
 
@@ -135,10 +135,12 @@ struct ParcelSteps: View {
 /// A package above its conversation: where it is, the numbers, and View Order and Track Package.
 struct ParcelCard: View {
     let package: Package
+    /// The item's picture, as the web shows it: only where remote pictures load without asking.
+    var showsPicture = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            ParcelCardTop(package: package)
+            ParcelCardTop(package: package, showsPicture: showsPicture)
             ParcelCardHeadline(package: package)
             ParcelSteps(status: package.status, tone: ParcelText.tone(package.status))
             ParcelNumbers(package: package)
@@ -156,6 +158,7 @@ struct ParcelCard: View {
 
 private struct ParcelCardTop: View {
     let package: Package
+    let showsPicture: Bool
 
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
@@ -164,7 +167,7 @@ private struct ParcelCardTop: View {
                 if let sub = ParcelText.subtitle(package) { Text(sub).foregroundStyle(.secondary) }
             }
             Spacer(minLength: 0)
-            ParcelPicture(url: package.imageUrl, size: 64)
+            ParcelPicture(url: showsPicture ? package.imageUrl : nil, size: 64)
         }
     }
 }
@@ -218,12 +221,19 @@ struct ParcelCardRow: View {
     let threadId: String
     @Environment(MailStore.self) private var store
     @Environment(\.conversationPlace) private var place
+    @AppStorage("loadRemoteContent") private var loadRemoteAlways = false
 
     var body: some View {
         Group {
-            if let package = shown { ParcelCard(package: package).padding(.horizontal, 20).padding(.vertical, 8) }
+            if let package = shown { card(package) }
         }
         .task { await PackageShelf.shared.refreshIfStale(store) }
+    }
+
+    private func card(_ package: Package) -> some View {
+        ParcelCard(package: package, showsPicture: store.loadsRemoteContent(in: place, own: loadRemoteAlways))
+            .padding(.horizontal, 20)
+            .padding(.vertical, 8)
     }
 
     private var shown: Package? {

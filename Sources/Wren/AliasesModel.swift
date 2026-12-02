@@ -6,6 +6,8 @@ import WrenKit
 @MainActor @Observable
 final class AliasesModel {
     var list: AliasList?
+    /// What the server refused last, in its words, shown at the top of the tab (Settings is a window of its own).
+    var problem: String?
     private(set) var loadedFor = ""
 
     func load(_ login: Login?, store: MailStore) async {
@@ -17,21 +19,28 @@ final class AliasesModel {
         do {
             list = try await login.client.aliases(account: account.id)
         } catch {
-            store.alert = error.localizedDescription
+            problem = error.localizedDescription
         }
     }
 
-    /// Run a change, then load again; false when the server refused (its words are in the store's alert).
-    func change(_ login: Login?, store: MailStore, _ work: (JMAPClient, String) async throws -> Void) async -> Bool {
-        guard let login, let account = login.personal else { return false }
+    /// Run a change, then load again; the server's words when it refused, else nil.
+    func change(_ login: Login?, store: MailStore, _ work: (JMAPClient, String) async throws -> Void) async -> String? {
+        guard let login, let account = login.personal else { return nil }
         do {
             try await work(login.client, account.id)
         } catch {
-            store.alert = error.localizedDescription
-            return false
+            return error.localizedDescription
         }
+        problem = nil
         await load(login, store: store)
-        return true
+        return nil
+    }
+
+    /// A change made from the tab itself, whose refusal shows at the top of the tab.
+    func act(_ login: Login?, store: MailStore, _ work: (JMAPClient, String) async throws -> Void) async -> Bool {
+        let refused = await change(login, store: store, work)
+        if let refused { problem = refused }
+        return refused == nil
     }
 }
 

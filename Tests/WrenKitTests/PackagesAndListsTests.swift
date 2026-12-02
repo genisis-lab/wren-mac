@@ -77,10 +77,10 @@ final class PackagesAndListsTests: XCTestCase {
         XCTAssertEqual(sections.map(\.title), ["On the way", "Delivered", "Cancelled and returned"])
         XCTAssertEqual(sections[0].packages.map(\.status), ["in_transit", "in_transit", "ordered"])
         XCTAssertEqual(sections[0].packages[0].eta, Self.ms("2026-10-06T00:00:00Z"))
-        func line(_ s: Subscription) -> String { ParcelText.subscriptionDetail(s, now: Self.now, zone: Self.utc, locale: Self.us) }
-        XCTAssertEqual(line(Subscription(id: "a@b.test", recent: 1)), "1 email in the last 30 days")
-        XCTAssertEqual(line(Subscription(id: "a@b.test", recent: 4)), "4 emails in the last 30 days")
-        XCTAssertEqual(line(Subscription(id: "a@b.test", lastAt: Self.ms("2026-08-09T10:00:00Z"))), "Last email Aug 9")
+        func line(_ s: ListSubscription) -> String { ParcelText.subscriptionDetail(s, now: Self.now, zone: Self.utc, locale: Self.us) }
+        XCTAssertEqual(line(ListSubscription(id: "a@b.test", recent: 1)), "1 email in the last 30 days")
+        XCTAssertEqual(line(ListSubscription(id: "a@b.test", recent: 4)), "4 emails in the last 30 days")
+        XCTAssertEqual(line(ListSubscription(id: "a@b.test", lastAt: Self.ms("2026-08-09T10:00:00Z"))), "Last email Aug 9")
     }
 
     private func client() -> JMAPClient {
@@ -101,10 +101,10 @@ final class PackagesAndListsTests: XCTestCase {
             let call = body["methodCalls"]?.array?[0].array ?? []
             seen.append((call[0].string ?? "", call[1]))
             let list: JSON = call[0].string == "Package/get"
-                ? [["id": "E1", "emailId": "E1", "threadId": "T1", "status": "in_transit", "statusAt": 1_790_000_000_000, "eta": 1_791_244_800_000,
+                ? [["id": "E1", "emailId": "E1", "threadId": "T1", "status": "in_transit", "statusAt": "2026-10-03T10:00:00Z", "eta": "2026-10-06T00:00:00Z",
                     "merchant": "Macy’s", "carrier": "UPS", "tracking": "1Z9", "order": "O-1", "item": "Socks", "items": 3, "image": "http://x/i.png",
                     "imageUrl": "https://mail.test/img/1", "orderUrl": "https://shop.test/o", "trackUrl": nil, "emails": 2]]
-                : [["id": "news@x.test", "sender": "news@x.test", "name": "News", "recent": 3, "total": 40, "lastAt": 1_790_000_000_000, "emailId": "E9", "unsubscribedAt": nil]]
+                : [["id": "news@x.test", "sender": "news@x.test", "name": "News", "recent": 3, "total": 40, "lastAt": "2026-10-04T08:30:00Z", "emailId": "E9", "unsubscribedAt": nil]]
             return Mock.Reply(status: 200, json: ["methodResponses": [[call[0], ["list": list], "0"]]])
         }
         let packages = try await client().packages(account: "u1")
@@ -114,7 +114,9 @@ final class PackagesAndListsTests: XCTestCase {
         XCTAssertEqual(seen[1].1, ["accountId": "u1", "ids": nil])
         let p = try XCTUnwrap(packages.first)
         XCTAssertEqual(p.threadId, "T1")
-        XCTAssertEqual(p.eta, 1_791_244_800_000)
+        // Times come as UTCDates, as the server sends them.
+        XCTAssertEqual(p.statusAt, Self.ms("2026-10-03T10:00:00Z"))
+        XCTAssertEqual(p.eta, Self.ms("2026-10-06T00:00:00Z"))
         XCTAssertEqual(p.items, 3)
         XCTAssertEqual(p.imageUrl?.absoluteString, "https://mail.test/img/1")
         XCTAssertNil(p.trackUrl)
@@ -123,6 +125,7 @@ final class PackagesAndListsTests: XCTestCase {
         XCTAssertEqual(s.id, "news@x.test")
         XCTAssertEqual(s.emailId, "E9")
         XCTAssertEqual(s.recent, 3)
+        XCTAssertEqual(s.lastAt, Self.ms("2026-10-04T08:30:00Z"))
         XCTAssertNil(s.unsubscribedAt)
     }
 }

@@ -14,6 +14,7 @@ struct FiltersSettings: View {
         let logins = store.filterLogins
         let login = logins.first { $0.id == loginId } ?? logins.first
         Form {
+            if let problem = model.problem { Text(problem).foregroundStyle(.red) }
             if logins.count > 1 { picker(logins, selected: login) }
             if login?.personal?.has(Feature.filters) == true { filtersSection(login) }
             if login?.personal?.has(Feature.blocked) == true { blockedSection(login) }
@@ -96,29 +97,29 @@ struct FiltersSettings: View {
         let text = blockText.trimmingCharacters(in: .whitespaces)
         guard !text.isEmpty else { return }
         Task {
-            let ok = await model.change(login, store: store) { client, account in _ = try await client.blockSender(text, account: account) }
+            let ok = await model.act(login, store: store) { client, account in _ = try await client.blockSender(text, account: account) }
             if ok { blockText = "" }
         }
     }
 
     private func unblock(_ sender: BlockedSender, in login: Login?) {
-        Task { _ = await model.change(login, store: store) { client, account in try await client.unblockSender(sender.id, account: account) } }
+        Task { _ = await model.act(login, store: store) { client, account in try await client.unblockSender(sender.id, account: account) } }
     }
 
     private func setEnabled(_ filter: MailFilter, _ on: Bool, in login: Login?) {
         var changed = filter
         changed.enabled = on
-        Task { _ = await model.change(login, store: store) { client, account in try await client.updateFilter(changed, was: filter, account: account) } }
+        Task { _ = await model.act(login, store: store) { client, account in try await client.updateFilter(changed, was: filter, account: account) } }
     }
 
     private func confirmDelete(in login: Login?) {
         guard let filter = deleting else { return }
         deleting = nil
-        Task { _ = await model.change(login, store: store) { client, account in try await client.deleteFilter(filter.id, account: account) } }
+        Task { _ = await model.act(login, store: store) { client, account in try await client.deleteFilter(filter.id, account: account) } }
     }
 
-    /// Save from the editor; false keeps the sheet open (the server's reason is in the alert).
-    private func save(_ edit: FilterEdit, in login: Login?, filter: MailFilter) async -> Bool {
+    /// Save from the editor; the server's words keep the sheet open and show in it.
+    private func save(_ edit: FilterEdit, in login: Login?, filter: MailFilter) async -> String? {
         await model.change(login, store: store) { client, account in
             if let old = edit.filter {
                 try await client.updateFilter(filter, was: old, account: account)
@@ -189,12 +190,13 @@ private struct BlockedRow: View {
 struct FilterEditor: View {
     let edit: FilterEdit
     let labels: [Mailbox]
-    let save: (MailFilter) async -> Bool
+    let save: (MailFilter) async -> String?
     @Environment(\.dismiss) private var dismiss
     @State private var filter: MailFilter
     @State private var busy = false
+    @State private var problem: String?
 
-    init(edit: FilterEdit, labels: [Mailbox], save: @escaping (MailFilter) async -> Bool) {
+    init(edit: FilterEdit, labels: [Mailbox], save: @escaping (MailFilter) async -> String?) {
         self.edit = edit
         self.labels = labels
         self.save = save
@@ -210,6 +212,7 @@ struct FilterEditor: View {
                 Section { Toggle("Filter enabled", isOn: $filter.enabled) }
             }
             .formStyle(.grouped)
+            if let problem { Text(problem).font(.callout).foregroundStyle(.red) }
             buttons
         }
         .padding(20)
@@ -274,10 +277,11 @@ struct FilterEditor: View {
 
     private func run() {
         busy = true
+        problem = nil
         Task {
-            let ok = await save(filter)
+            problem = await save(filter)
             busy = false
-            if ok { dismiss() }
+            if problem == nil { dismiss() }
         }
     }
 }

@@ -7,10 +7,12 @@ import WrenKit
 final class FiltersModel {
     var filters: [MailFilter]?
     var blocked: [BlockedSender]?
+    /// What the server refused last, in its words, shown at the top of the tab (Settings is a window of its own).
+    var problem: String?
     /// The sign-in the lists belong to.
     private(set) var loadedFor = ""
 
-    /// Fetch what the sign-in's account has (each only with its feature). Errors go to the store's alert.
+    /// Fetch what the sign-in's account has (each only with its feature).
     func load(_ login: Login?, store: MailStore) async {
         guard let login, let account = login.personal else { return }
         if loadedFor != login.id {
@@ -22,21 +24,28 @@ final class FiltersModel {
             if account.has(Feature.filters) { filters = try await login.client.filters(account: account.id) }
             if account.has(Feature.blocked) { blocked = try await login.client.blockedSenders(account: account.id) }
         } catch {
-            store.alert = error.localizedDescription
+            problem = error.localizedDescription
         }
     }
 
-    /// Run a change, then load again; false when the server refused (its words are in the store's alert).
-    func change(_ login: Login?, store: MailStore, _ work: (JMAPClient, String) async throws -> Void) async -> Bool {
-        guard let login, let account = login.personal else { return false }
+    /// Run a change, then load again; the server's words when it refused, else nil.
+    func change(_ login: Login?, store: MailStore, _ work: (JMAPClient, String) async throws -> Void) async -> String? {
+        guard let login, let account = login.personal else { return nil }
         do {
             try await work(login.client, account.id)
         } catch {
-            store.alert = error.localizedDescription
-            return false
+            return error.localizedDescription
         }
+        problem = nil
         await load(login, store: store)
-        return true
+        return nil
+    }
+
+    /// A change made from the tab itself, whose refusal shows at the top of the tab.
+    func act(_ login: Login?, store: MailStore, _ work: (JMAPClient, String) async throws -> Void) async -> Bool {
+        let refused = await change(login, store: store, work)
+        if let refused { problem = refused }
+        return refused == nil
     }
 }
 

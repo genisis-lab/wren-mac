@@ -51,7 +51,7 @@ public struct Package: Identifiable, Hashable, Sendable {
         func link(_ key: String) -> URL? { text(key).flatMap { URL(string: $0) } }
         self.init(
             id: id, emailId: text("emailId") ?? id, threadId: text("threadId") ?? "", status: text("status"),
-            statusAt: json["statusAt"]?.double ?? 0, eta: json["eta"]?.double, merchant: text("merchant"), carrier: text("carrier"),
+            statusAt: json["statusAt"]?.milliseconds ?? 0, eta: json["eta"]?.milliseconds, merchant: text("merchant"), carrier: text("carrier"),
             tracking: text("tracking"), order: text("order"), item: text("item"), items: json["items"]?.int,
             imageUrl: link("imageUrl"), orderUrl: link("orderUrl"), trackUrl: link("trackUrl"), emails: json["emails"]?.int ?? 1
         )
@@ -59,7 +59,7 @@ public struct Package: Identifiable, Hashable, Sendable {
 }
 
 /// A sender of list mail (Wren's Subscription/get).
-public struct Subscription: Identifiable, Hashable, Sendable {
+public struct ListSubscription: Identifiable, Hashable, Sendable {
     /// The sender's address.
     public var id: String
     public var name: String
@@ -86,7 +86,7 @@ public struct Subscription: Identifiable, Hashable, Sendable {
         guard let sender = json["sender"]?.string ?? json["id"]?.string else { return nil }
         self.init(
             id: sender, name: json["name"]?.string ?? "", recent: json["recent"]?.int ?? 0, total: json["total"]?.int ?? 0,
-            lastAt: json["lastAt"]?.double ?? 0, emailId: json["emailId"]?.string ?? "", unsubscribedAt: json["unsubscribedAt"]?.double
+            lastAt: json["lastAt"]?.milliseconds ?? 0, emailId: json["emailId"]?.string ?? "", unsubscribedAt: json["unsubscribedAt"]?.milliseconds
         )
     }
 
@@ -95,10 +95,13 @@ public struct Subscription: Identifiable, Hashable, Sendable {
 }
 
 extension JSON {
-    /// A number, whole or not.
-    var double: Double? {
-        if case .number(let n) = self { return n }
-        return nil
+    /// A time as milliseconds since 1970: the server sends UTCDates ("2026-10-06T00:00:00Z"); a number is taken as is.
+    var milliseconds: Double? {
+        switch self {
+        case .number(let n): return n
+        case .string(let s): return parseUTCDate(s).map { $0.timeIntervalSince1970 * 1000 }
+        default: return nil
+        }
     }
 }
 
@@ -110,9 +113,9 @@ extension JMAPClient {
     }
 
     /// The senders of list mail, busiest first as the server lists them. Own account only.
-    public func subscriptions(account: String) async throws -> [Subscription] {
+    public func subscriptions(account: String) async throws -> [ListSubscription] {
         let r = try await call([("Subscription/get", ["accountId": .string(account), "ids": .null])])
-        return (r[0]["list"]?.array ?? []).compactMap { Subscription(json: $0) }
+        return (r[0]["list"]?.array ?? []).compactMap { ListSubscription(json: $0) }
     }
 }
 
@@ -277,7 +280,7 @@ public enum ParcelText {
     }
 
     /// The subscriptions page's grey line: "3 emails in the last 30 days" or "Last email Oct 8".
-    public static func subscriptionDetail(_ s: Subscription, now: Date, zone: TimeZone = .current, locale: Locale = .current) -> String {
+    public static func subscriptionDetail(_ s: ListSubscription, now: Date, zone: TimeZone = .current, locale: Locale = .current) -> String {
         if s.recent > 0 { return "\(s.recent) email\(s.recent == 1 ? "" : "s") in the last 30 days" }
         return "Last email \(shortDate(s.lastAt, now: now, zone: zone, locale: locale))"
     }

@@ -6,7 +6,7 @@ import WrenKit
 @Observable
 final class SubscriptionsModel {
     var loginId: String?
-    var list: [WrenKit.Subscription] = []
+    var list: [ListSubscription] = []
     var loaded = false
     var problem: String?
     var search = ""
@@ -31,14 +31,14 @@ final class SubscriptionsModel {
     }
 
     /// The senders the search leaves.
-    var shown: [WrenKit.Subscription] {
+    var shown: [ListSubscription] {
         let text = search.trimmingCharacters(in: .whitespaces)
         if text.isEmpty { return list }
         return list.filter { $0.id.localizedCaseInsensitiveContains(text) || $0.name.localizedCaseInsensitiveContains(text) }
     }
 
     /// Ask the sender's list to stop, in the web's words for each way it can go.
-    func unsubscribe(_ s: WrenKit.Subscription, in login: Login) async {
+    func unsubscribe(_ s: ListSubscription, in login: Login) async {
         guard let account = login.personal?.id, !s.emailId.isEmpty else { return }
         working.insert(s.id)
         defer { working.remove(s.id) }
@@ -128,7 +128,7 @@ private struct SubscriptionsList: View {
 private struct SubscriptionRow: View {
     let model: SubscriptionsModel
     let login: Login
-    let subscription: WrenKit.Subscription
+    let subscription: ListSubscription
 
     var body: some View {
         HStack(spacing: 12) {
@@ -152,7 +152,7 @@ private struct SubscriptionRow: View {
 private struct SubscriptionAction: View {
     let model: SubscriptionsModel
     let login: Login
-    let subscription: WrenKit.Subscription
+    let subscription: ListSubscription
 
     var body: some View {
         if let at = subscription.unsubscribedAt {

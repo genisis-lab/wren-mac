@@ -34,9 +34,10 @@ extension MailStore {
         try await login.client.answer(invite: invite.emailId, answer, comment: comment, account: calendarAccount(login))
     }
 
-    /// Show the conversation of an invitation in the main window, as a clicked notification does.
+    /// Show the conversation of an invitation in the main window, in the folder it's in now (as Spotlight does).
     func openInvitationMessage(_ invite: CalendarEvent.Invitation, in login: Login) {
-        guard let account = login.personal?.id, let inbox = login.mailboxes[account]?.first(where: { $0.role == "inbox" }) else { return }
-        show(invite.threadId, in: MailboxRef(login: login.id, account: account, mailbox: inbox.id))
+        guard let account = login.personal?.id else { return }
+        let place = MailboxRef(login: login.id, account: account, mailbox: "")
+        Task { await showFound(Spotlight.id(invite.threadId, in: place)) }
     }
 }

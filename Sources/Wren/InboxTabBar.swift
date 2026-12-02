@@ -13,6 +13,12 @@ struct ListHeader: View {
             SaveSearchBar()
             SelectAllBar()
         }
+        // What the rows and the sidebar show beside the list: the packages behind the rows' chips and the reader's
+        // card (the rows ask again as they show), and the saved searches (the sidebar's section is empty until then).
+        .task(id: store.selectedMailbox) {
+            await PackageShelf.shared.refreshIfStale(store)
+            await SavedSearches.shared.loadIfNeeded(store)
+        }
     }
 }
 

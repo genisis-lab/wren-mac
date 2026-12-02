@@ -14,6 +14,7 @@ struct AliasesSettings: View {
         let logins = store.aliasLogins
         let login = logins.first { $0.id == loginId } ?? logins.first
         Form {
+            if let problem = model.problem { Text(problem).foregroundStyle(.red) }
             if logins.count > 1 { picker(logins, selected: login) }
             if let list = model.list {
                 addressSection(list, login)
@@ -100,7 +101,7 @@ struct AliasesSettings: View {
 
     private func setEnabled(_ alias: MailAlias, _ on: Bool, in login: Login?) {
         Task {
-            let ok = await model.change(login, store: store) { client, account in try await client.setAlias(alias.id, enabled: on, account: account) }
+            let ok = await model.act(login, store: store) { client, account in try await client.setAlias(alias.id, enabled: on, account: account) }
             if ok { show(on ? "\(alias.address) is on again" : "\(alias.address) is off. Mail sent to it will bounce.") }
         }
     }
@@ -109,7 +110,7 @@ struct AliasesSettings: View {
         guard let alias = deleting else { return }
         deleting = nil
         Task {
-            let ok = await model.change(login, store: store) { client, account in try await client.deleteAlias(alias.id, account: account) }
+            let ok = await model.act(login, store: store) { client, account in try await client.deleteAlias(alias.id, account: account) }
             if ok { show("\(alias.address) removed") }
         }
     }
@@ -134,13 +135,12 @@ private struct AddressRow: View {
         .foregroundStyle(alias.enabled ? .primary : .secondary)
     }
 
-    @ViewBuilder
-    private var title: some View {
-        if alias.throwaway {
-            Text(alias.address)
-        } else {
-            Text("\(alias.name.isEmpty ? "" : alias.name + " ")<\(alias.address)>")
-        }
+    private var title: some View { Text(titleText) }
+
+    /// "Ada <ada@wren.test>" for an address with a name; a sign-up address by itself.
+    private var titleText: String {
+        if alias.throwaway || alias.name.isEmpty { return alias.throwaway ? alias.address : "<" + alias.address + ">" }
+        return alias.name + " <" + alias.address + ">"
     }
 
     @ViewBuilder
@@ -199,7 +199,7 @@ private struct AddAliasSection: View {
         busy = true
         Task {
             var address = ""
-            let ok = await model.change(login, store: store) { client, account in
+            let ok = await model.act(login, store: store) { client, account in
                 address = try await client.createAlias(localPart: part, domain: other, name: name, account: account).address
             }
             busy = false
@@ -218,6 +218,7 @@ private struct SignUpAddressSheet: View {
     @State private var label = ""
     @State private var note = ""
     @State private var busy = false
+    @State private var problem: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -225,6 +226,7 @@ private struct SignUpAddressSheet: View {
             TextField("Where is it for?", text: $label, prompt: Text("shoe-shop"))
             Text("Becomes the start of the address, followed by four random characters.").font(.caption).foregroundStyle(.secondary)
             TextField("Note (optional)", text: $note, prompt: Text("Signed up for the newsletter"))
+            if let problem { Text(problem).font(.callout).foregroundStyle(.red) }
             buttons
         }
         .padding(20)
@@ -245,11 +247,14 @@ private struct SignUpAddressSheet: View {
         Task {
             var address = ""
             let name = label.trimmingCharacters(in: .whitespaces)
-            let ok = await model.change(login, store: store) { client, account in
+            problem = await model.change(login, store: store) { client, account in
                 address = try await client.createSignUpAddress(label: name, description: note, account: account).address
             }
             busy = false
-            if ok { done("\(address) is ready"); dismiss() }
+            if problem == nil {
+                done("\(address) is ready")
+                dismiss()
+            }
         }
     }
 }
