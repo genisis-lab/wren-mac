@@ -176,7 +176,9 @@ struct MailCommands: Commands {
                 .keyboardShortcut("o")
                 .disabled(selection.count != 1)
             Divider()
-            Button("Import Mailbox…") { store.beginImport() }
+            Button("Import Mail…") { store.beginImport() }
+                .disabled(!signedIn)
+            Button("Export All Mail…") { store.beginExportAll() }
                 .disabled(!signedIn)
         }
         CommandGroup(after: .appSettings) {

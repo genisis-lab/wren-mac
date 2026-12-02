@@ -1,7 +1,7 @@
 import Foundation
 
 // The JMAP side of importing and exporting mail files: standard Email/import with blobs uploaded first, and
-// Email/query + Email/get for what to export.
+// Email/query + Email/get + blob downloads for what to export.
 
 /// What one Email/import call did.
 public struct ImportBatch: Sendable, Equatable {
@@ -22,39 +22,65 @@ public struct ExportItem: Sendable, Equatable {
     public var receivedAt: Date
     public var keywords: [String: Bool]
     public var from: String
+    /// Its folder and labels, as JMAP mailbox ids.
+    public var mailboxIds: [String]
 }
 
 extension JMAPClient {
     /// The most emails the server takes in one Email/import.
     public static let importLimit = 50
 
-    /// Import up to 50 raw messages into a mailbox: each is uploaded, then one Email/import adds them with
-    /// their keywords and dates.
-    public func importMessages(_ messages: [MboxMessage], into mailbox: String, account: String) async throws -> ImportBatch {
+    /// `work` for each item, a few at a time, with the answers in the items' order.
+    static func fewAtATime<T: Sendable, R: Sendable>(_ items: [T], width: Int = 6, _ work: @escaping @Sendable (T) async -> R) async -> [R] {
+        await withTaskGroup(of: (Int, R).self) { group in
+            var answers = [R?](repeating: nil, count: items.count)
+            var next = 0
+            while next < min(width, items.count) {
+                let i = next
+                group.addTask { (i, await work(items[i])) }
+                next += 1
+            }
+            while let (i, answer) = await group.next() {
+                answers[i] = answer
+                if next < items.count {
+                    let j = next
+                    group.addTask { (j, await work(items[j])) }
+                    next += 1
+                }
+            }
+            return answers.compactMap { $0 }
+        }
+    }
+
+    /// Import up to 50 raw messages, each into its own `mailboxIds`: they are uploaded a few at a time, then one
+    /// Email/import adds them with their keywords and dates.
+    public func importMessages(_ messages: [MboxMessage], account: String) async throws -> ImportBatch {
         var result = ImportBatch()
-        var emails: [String: JSON] = [:]
-        for (i, message) in messages.prefix(Self.importLimit).enumerated() {
+        let batch = Array(messages.prefix(Self.importLimit))
+        let blobs = await Self.fewAtATime(batch) { [self] (message: MboxMessage) async -> Result<String, Error> in
             do {
-                let blob = try await upload(message.raw, type: "message/rfc822", account: account)
-                var email: [String: JSON] = [
-                    "blobId": .string(blob.blobId),
-                    "mailboxIds": [mailbox: true],
-                    "keywords": .object(message.keywords.mapValues { JSON.bool($0) }),
-                ]
-                if let date = message.receivedAt { email["receivedAt"] = .string(Self.utc(date)) }
-                emails["m\(i)"] = .object(email)
+                return .success(try await self.upload(message.raw, type: "message/rfc822", account: account).blobId)
             } catch {
+                return .failure(error)
+            }
+        }
+        var emails: [String: JSON] = [:]
+        for (i, (message, blob)) in zip(batch, blobs).enumerated() {
+            switch blob {
+            case .success(let blobId):
+                emails["m\(i)"] = Self.importEntry(message, blobId: blobId)
+            case .failure(let error):
                 result.failed += 1
                 Self.note(error.localizedDescription, in: &result)
             }
         }
         if emails.isEmpty { return result }
         let r = try await call([("Email/import", ["accountId": .string(account), "emails": .object(emails)])])
-        let created = r[0]["created"]?.object ?? [:]
-        result.imported += created.count
+        result.imported += (r[0]["created"]?.object ?? [:]).count
         for (_, error) in (r[0]["notCreated"]?.object ?? [:]).sorted(by: { $0.key < $1.key }) {
             switch error["type"]?.string {
-            case "alreadyExists": result.skipped += 1
+            case "alreadyExists":
+                result.skipped += 1
             case "overQuota":
                 result.failed += 1
                 result.overQuota = true
@@ -67,45 +93,48 @@ extension JMAPClient {
         return result
     }
 
+    private static func importEntry(_ message: MboxMessage, blobId: String) -> JSON {
+        var email: [String: JSON] = [
+            "blobId": .string(blobId),
+            "mailboxIds": .object(Dictionary(message.mailboxIds.map { ($0, JSON.bool(true)) }, uniquingKeysWith: { first, _ in first })),
+            "keywords": .object(message.keywords.mapValues { JSON.bool($0) }),
+        ]
+        if let date = message.receivedAt { email["receivedAt"] = .string(utcDate(date)) }
+        return .object(email)
+    }
+
     private static func note(_ words: String, in result: inout ImportBatch) {
         if !result.errors.contains(words) { result.errors.append(words) }
     }
 
-    static func utc(_ date: Date) -> String {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.timeZone = TimeZone(identifier: "UTC")
-        f.dateFormat = "yyyy-MM-dd'T'HH:mm:ss'Z'"
-        return f.string(from: date)
-    }
-
-    private static func parseUTC(_ text: String) -> Date? {
-        if let date = try? Date(text, strategy: .iso8601) { return date }
-        return try? Date(text, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true))
-    }
-
-    /// A page of a mailbox's emails, oldest first, with the total in it: for an export.
-    public func exportPage(mailbox: String, account: String, position: Int, limit: Int = 50) async throws -> (items: [ExportItem], total: Int) {
+    /// A page of emails to export, oldest first, with how many there are in all: a mailbox's, or with `mailbox`
+    /// nil every email in the account (as the web's export has it).
+    public func exportPage(mailbox: String?, account: String, position: Int, limit: Int = 50) async throws -> (items: [ExportItem], total: Int) {
         let a = JSON.string(account)
+        var query: [String: JSON] = [
+            "accountId": a, "sort": [["property": "receivedAt", "isAscending": true]],
+            "position": .number(Double(position)), "limit": .number(Double(limit)), "calculateTotal": true,
+        ]
+        if let mailbox { query["filter"] = ["inMailbox": .string(mailbox)] }
         let r = try await call([
-            ("Email/query", [
-                "accountId": a, "filter": ["inMailbox": .string(mailbox)], "sort": [["property": "receivedAt", "isAscending": true]],
-                "position": .number(Double(position)), "limit": .number(Double(limit)), "calculateTotal": true,
-            ]),
+            ("Email/query", .object(query)),
             ("Email/get", [
                 "accountId": a, "#ids": ["resultOf": "0", "name": "Email/query", "path": "/ids"],
-                "properties": ["blobId", "receivedAt", "keywords", "from"],
+                "properties": ["blobId", "receivedAt", "keywords", "from", "mailboxIds"],
             ]),
         ])
         let order = (r[0]["ids"]?.array ?? []).compactMap(\.string)
         var byId: [String: ExportItem] = [:]
         for e in r[1]["list"]?.array ?? [] {
             guard let id = e["id"]?.string, let blob = e["blobId"]?.string else { continue }
-            let date = e["receivedAt"]?.string.flatMap(Self.parseUTC) ?? Date()
-            var keywords: [String: Bool] = [:]
-            for (k, v) in e["keywords"]?.object ?? [:] { keywords[k] = true; _ = v }
-            let from = e["from"]?.array?.first?["email"]?.string ?? ""
-            byId[id] = ExportItem(id: id, blobId: blob, receivedAt: date, keywords: keywords, from: from)
+            byId[id] = ExportItem(
+                id: id,
+                blobId: blob,
+                receivedAt: e["receivedAt"]?.string.flatMap(parseUTCDate) ?? Date(),
+                keywords: (e["keywords"]?.object ?? [:]).mapValues { _ in true },
+                from: e["from"]?.array?.first?["email"]?.string ?? "",
+                mailboxIds: (e["mailboxIds"]?.object ?? [:]).keys.sorted()
+            )
         }
         return (order.compactMap { byId[$0] }, r[0]["total"]?.int ?? order.count)
     }
@@ -113,5 +142,21 @@ extension JMAPClient {
     /// An email's raw message, to write into an export.
     public func rawMessage(blobId: String, account: String) async throws -> Data {
         try await download(BodyPart(blobId: blobId, size: 0, name: "message.eml", type: "message/rfc822"), account: account)
+    }
+
+    /// Several raw messages, a few downloads at a time (each tried twice), in the order asked for.
+    public func rawMessages(_ blobIds: [String], account: String) async throws -> [Data] {
+        let answers = await Self.fewAtATime(blobIds) { [self] (blobId: String) async -> Result<Data, Error> in
+            do {
+                return .success(try await self.rawMessage(blobId: blobId, account: account))
+            } catch {
+                do {
+                    return .success(try await self.rawMessage(blobId: blobId, account: account))
+                } catch {
+                    return .failure(error)
+                }
+            }
+        }
+        return try answers.map { try $0.get() }
     }
 }
