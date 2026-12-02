@@ -490,6 +490,8 @@ public struct VacationResponse: Codable, Hashable, Sendable {
     }
     public var subject: String?
     public var textBody: String?
+    /// Reply only to people in your Contacts (nil: a server that doesn't offer it).
+    public var contactsOnly: Bool?
 
     public init() {}
 
@@ -500,6 +502,7 @@ public struct VacationResponse: Codable, Hashable, Sendable {
         if isEnabled != old.isEnabled { p["isEnabled"] = .bool(isEnabled) }
         if fromDate != old.fromDate { p["fromDate"] = fromDate.map { .string(utcDate($0)) } ?? .null }
         if toDate != old.toDate { p["toDate"] = toDate.map { .string(utcDate($0)) } ?? .null }
+        if let contactsOnly, contactsOnly != old.contactsOnly { p["contactsOnly"] = .bool(contactsOnly) }
         if (subject ?? "") != (old.subject ?? "") { p["subject"] = .string(subject ?? "") }
         if (textBody ?? "") != (old.textBody ?? "") {
             p["textBody"] = .string(textBody ?? "")

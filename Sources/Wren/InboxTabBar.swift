@@ -9,6 +9,7 @@ struct ListHeader: View {
     var body: some View {
         VStack(spacing: 0) {
             if store.shownInboxTab != nil { InboxTabBar() }
+            ListNotices()
             SelectAllBar()
         }
     }

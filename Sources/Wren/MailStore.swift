@@ -109,6 +109,8 @@ struct PendingSend: Equatable {
     var submission: String
     var login: String
     var account: String
+    /// The sent message's id, for Send Now.
+    var emailId: String = ""
     /// The message as it was written, to open again.
     var draft: Draft
     var until: Date
@@ -1776,14 +1778,14 @@ final class MailStore {
         guard let login = login(of: draft), let place = place(of: draft), let identity = identity(for: draft),
               let drafts = mailbox(role: "drafts", in: place), let sent = mailbox(role: "sent", in: place)
         else { throw NotConnected() }
-        let hold = Self.undoSendSeconds
+        let hold = holdSeconds(for: login)
         let held = date == nil && undo != nil && hold > 0 ? Date.now.addingTimeInterval(Double(hold)) : nil
         let submission = try await login.client.submit(
             emailId: emailId, account: draft.accountId, identity: identity, recipients: draft.recipients, sendAt: date ?? held,
             privateLinkDays: draft.privateLinkDays, draftsMailbox: drafts.id, sentMailbox: sent.id
         )
         if let held, let undo, submission.isPending {
-            let pending = PendingSend(submission: submission.id, login: login.id, account: draft.accountId, draft: undo, until: submission.sendAt ?? held)
+            let pending = PendingSend(submission: submission.id, login: login.id, account: draft.accountId, emailId: submission.emailId, draft: undo, until: submission.sendAt ?? held)
             pendingSend = pending
             undoManager?.registerUndo(withTarget: self) { store in
                 Task { await store.undoSend(pending) }
@@ -1816,6 +1818,18 @@ final class MailStore {
             alert = "It was too late to undo: the message has been sent."
         } catch {
             alert = "The message couldn’t be stopped: \(error.localizedDescription)"
+        }
+        await refresh(login)
+    }
+
+    /// Send a message now that is held for Undo Send. The bar goes at once; a refusal is shown.
+    func sendNow(_ pending: PendingSend) async {
+        guard let login = login(pending.login) else { return }
+        if pendingSend == pending { pendingSend = nil }
+        do {
+            try await login.client.sendNow(emailId: pending.emailId, account: pending.account)
+        } catch {
+            alert = error.localizedDescription
         }
         await refresh(login)
     }
