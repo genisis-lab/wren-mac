@@ -64,10 +64,10 @@ final class WrenKitTests: XCTestCase {
         XCTAssertEqual(d.identityId, "I1")
         XCTAssertEqual(d.inReplyTo, ["m1@example.com"])
         XCTAssertEqual(d.references, ["m0@example.com", "m1@example.com"])
-        XCTAssertTrue(d.body.hasPrefix("\n\nAda\nWren\n\n"), d.body)
+        XCTAssertTrue(d.body.hasPrefix("\n\n-- \nAda\nWren\n\n"), d.body)
         XCTAssertTrue(d.body.hasSuffix("Grace wrote:\n\n> Noon?\n>> earlier"), d.body)
         // The editor gets the quote as HTML: the original's text, escaped, in a blockquote.
-        XCTAssertTrue(d.html?.hasPrefix("<br><br><div class=\"wren-signature\">Ada<br>Wren</div><br><br><div class=\"wren-quote\"><div>") == true, d.html ?? "")
+        XCTAssertTrue(d.html?.hasPrefix("<br><br><div class=\"wren-signature\">-- <br>Ada<br>Wren</div><br><br><div class=\"wren-quote\"><div>") == true, d.html ?? "")
         XCTAssertTrue(d.html?.contains("<pre style=\"white-space:pre-wrap;font-family:inherit\">Noon?\n&gt; earlier</pre></blockquote>") == true, d.html ?? "")
         var rich = email
         rich.htmlBody = [BodyPart(partId: "h", size: 1, type: "text/html")]
@@ -321,11 +321,11 @@ final class WrenKitTests: XCTestCase {
     func testSignaturesKeepTheirFormatting() {
         let rich = Identity(id: "I1", name: "Ada", email: "ada@wren.test", textSignature: "Ada Wren", htmlSignature: "<b>Ada</b> <a href=\"https://wren.test\">Wren</a>")
         let d = Draft.new(account: "u1", identity: rich)
-        XCTAssertEqual(d.html, "<br><br><div class=\"wren-signature\"><b>Ada</b> <a href=\"https://wren.test\">Wren</a></div>")
-        XCTAssertEqual(d.body, "\n\nAda Wren")
+        XCTAssertEqual(d.html, "<br><br><div class=\"wren-signature\">-- <br><b>Ada</b> <a href=\"https://wren.test\">Wren</a></div>")
+        XCTAssertEqual(d.body, "\n\n-- \nAda Wren")
         // No HTML one: the plain one, escaped; none at all: nothing, and no HTML part.
         let plain = Identity(id: "I2", name: "Ada", email: "ada@wren.test", textSignature: "A <b>")
-        XCTAssertEqual(Draft.signatureInner(plain), "A &lt;b&gt;")
+        XCTAssertEqual(Draft.signatureInner(plain), "-- <br>A &lt;b&gt;")
         XCTAssertNil(Draft.new(account: "u1", identity: Identity(id: "I3", name: "", email: "x@wren.test")).html)
         XCTAssertEqual(Draft.signatureInner(Identity(id: "I4", name: "", email: "x@wren.test", textSignature: "", htmlSignature: "<p><br></p>")), "")
     }
@@ -336,8 +336,8 @@ final class WrenKitTests: XCTestCase {
         XCTAssertEqual(d.to, "grace@example.com, bob@example.com, dan@example.com")
         XCTAssertEqual(d.cc, "carol@example.com")
         XCTAssertEqual(d.subject, "Lunch on Friday?")
-        XCTAssertEqual(d.body, "Hi Grace,\nNoon?\n\nAda")
-        XCTAssertEqual(d.html, "Hi Grace,<br>Noon?<br><br><div class=\"wren-signature\">Ada</div>")
+        XCTAssertEqual(d.body, "Hi Grace,\nNoon?\n\n-- \nAda")
+        XCTAssertEqual(d.html, "Hi Grace,<br>Noon?<br><br><div class=\"wren-signature\">-- <br>Ada</div>")
         XCTAssertTrue(d.files.isEmpty)
         XCTAssertEqual(Draft.mailto(URL(string: "MAILTO:?subject=Hi")!, account: "u1", identity: nil).to, "")
     }
@@ -773,5 +773,46 @@ final class Mock: URLProtocol {
         } catch {
             client?.urlProtocol(self, didFailWithError: error)
         }
+    }
+}
+
+extension WrenKitTests {
+    func testForwardUsesTheWebsHeaderAndClass() {
+        let me = Identity(id: "I1", name: "Ada", email: "ada@wren.test")
+        let email = Email(id: "m1", threadId: "t", mailboxIds: [:], keywords: [:], from: [EmailAddress(name: "Grace", email: "grace@example.com")],
+                          to: [EmailAddress(email: "ada@wren.test")], cc: [EmailAddress(name: "Bob", email: "bob@example.com")], subject: "Lunch?")
+        let d = Draft.forward(email, account: "u1", identities: [me])
+        let lines = d.body.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        XCTAssertTrue(lines.contains("---------- Forwarded message ---------"), d.body)
+        XCTAssertFalse(d.body.contains("Begin forwarded message:"))
+        XCTAssertTrue(lines.contains("Cc: bob@example.com"), d.body)
+        XCTAssertTrue(d.html?.contains("<div class=\"wren-forward\">---------- Forwarded message ---------<br>From: Grace") == true, d.html ?? "")
+        XCTAssertFalse(d.html?.contains("wren-quote") == true || d.html?.contains("<blockquote") == true)
+        XCTAssertEqual(d.ownText.trimmingCharacters(in: .whitespacesAndNewlines), "")
+    }
+
+    func testRepliesFallBackToTheDefaultFrom() {
+        let a = Identity(id: "I1", name: "A", email: "a@wren.test")
+        let b = Identity(id: "I2", name: "B", email: "b@wren.test")
+        var email = Email(id: "m1", threadId: "t", mailboxIds: [:], keywords: [:], from: [EmailAddress(email: "grace@example.com")], to: [EmailAddress(email: "list@example.com")])
+        XCTAssertEqual(Draft.reply(to: email, all: false, account: "u1", identities: [a, b], defaultFrom: "B@wren.test").identityId, "I2")
+        XCTAssertEqual(Draft.reply(to: email, all: false, account: "u1", identities: [a, b]).identityId, "I1")
+        // Sent to one of your addresses: that one wins.
+        email.to = [EmailAddress(email: "a@wren.test")]
+        XCTAssertEqual(Draft.reply(to: email, all: false, account: "u1", identities: [a, b], defaultFrom: "b@wren.test").identityId, "I1")
+    }
+
+    func testOutOfOfficeLastDayRunsToTheEndOfThatDay() {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "Europe/Berlin")!
+        let noon = cal.date(from: DateComponents(year: 2026, month: 12, day: 5, hour: 12))!
+        let end = VacationResponse.endOfDay(noon, calendar: cal)
+        let parts = cal.dateComponents([.day, .hour, .minute, .second], from: end)
+        XCTAssertEqual([parts.day, parts.hour, parts.minute, parts.second], [5, 23, 59, 59])
+    }
+
+    func testWebSettingsLinks() {
+        let server = URL(string: "https://mail.example.com")!
+        XCTAssertEqual(ServerAddress.settingsURL(server: server, tab: "security")?.absoluteString, "https://mail.example.com/settings/security")
     }
 }

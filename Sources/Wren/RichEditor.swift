@@ -179,7 +179,7 @@ struct RichEditor: NSViewRepresentable {
           if (!sig) {
             sig = document.createElement('div');
             sig.className = 'wren-signature';
-            const quote = ed.querySelector('.wren-quote');
+            const quote = ed.querySelector('.wren-quote, .wren-forward');
             for (const n of [document.createElement('br'), document.createElement('br'), sig]) ed.insertBefore(n, quote);
           }
           sig.innerHTML = html;

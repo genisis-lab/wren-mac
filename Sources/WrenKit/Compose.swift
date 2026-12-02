@@ -177,9 +177,9 @@ public struct Draft: Codable, Hashable, Sendable, Identifiable {
 
     /// A reply to `email`, or a reply to everyone on it, from the identity it was sent to. `signature`: whether
     /// replies get one (Wren's "Insert signature in replies and forwards").
-    public static func reply(to email: Email, all: Bool, account: String, identities: [Identity], signature: Bool = true) -> Draft {
+    public static func reply(to email: Email, all: Bool, account: String, identities: [Identity], signature: Bool = true, defaultFrom: String? = nil) -> Draft {
         let mine = Set(identities.map { $0.email.lowercased() })
-        let identity = Identity.best(for: email, among: identities)
+        let identity = Identity.best(for: email, among: identities, defaultFrom: defaultFrom)
         var d = Draft(accountId: account, identityId: identity?.id)
         let fromMe = email.from?.contains { mine.contains($0.email.lowercased()) } ?? false
         // Replying to your own message goes to the people you sent it to.
@@ -205,18 +205,14 @@ public struct Draft: Codable, Hashable, Sendable, Identifiable {
         return d
     }
 
-    public static func forward(_ email: Email, account: String, identities: [Identity], signature: Bool = true) -> Draft {
-        let identity = Identity.best(for: email, among: identities)
+    public static func forward(_ email: Email, account: String, identities: [Identity], signature: Bool = true, defaultFrom: String? = nil) -> Draft {
+        let identity = Identity.best(for: email, among: identities, defaultFrom: defaultFrom)
         var d = Draft(accountId: account, identityId: identity?.id)
         d.subject = prefixed("Fwd:", email.subject)
-        var header = ["Begin forwarded message:", ""]
-        if let from = email.from, !from.isEmpty { header.append("From: " + from.map(\.formatted).joined(separator: ", ")) }
-        header.append("Subject: " + (email.subject ?? ""))
-        if let date = email.receivedAt { header.append("Date: " + date.formatted(date: .long, time: .shortened)) }
-        if let to = email.to, !to.isEmpty { header.append("To: " + to.map(\.formatted).joined(separator: ", ")) }
+        let header = forwardHeader(email)
         let sigIdentity = signature ? identity : nil
         d.body = signatureBlock(sigIdentity) + "\n\n" + header.joined(separator: "\n") + "\n\n" + email.text
-        d.html = signatureHTML(sigIdentity) + html(fromText: "\n\n" + header.joined(separator: "\n")) + quoted(email, intro: nil)
+        d.html = signatureHTML(sigIdentity) + "<br><br>" + forwardedHTML(email, header: header)
         // Wren copies another message's attachments into the draft, so they're sent along without downloading them.
         // Pictures the message shows stay in its text.
         (d.pictures, d.files) = File.split(email)
@@ -239,7 +235,7 @@ public struct Draft: Codable, Hashable, Sendable, Identifiable {
 
     private static func signatureBlock(_ identity: Identity?) -> String {
         guard let sig = identity?.textSignature?.trimmingCharacters(in: .whitespacesAndNewlines), !sig.isEmpty else { return "" }
-        return "\n\n" + sig
+        return "\n\n-- \n" + sig
     }
 
     /// The signature for the editor, below where you type: Wren's HTML one (links and formatting kept), or the plain
@@ -250,7 +246,13 @@ public struct Draft: Codable, Hashable, Sendable, Identifiable {
     }
 
     /// What goes inside the signature element ("" for none), tracking pictures taken out as from any mail.
+    /// It starts with the "-- " line that sets a signature apart, as on the web.
     public static func signatureInner(_ identity: Identity?) -> String {
+        let content = signatureContent(identity)
+        return content.isEmpty ? "" : "-- <br>" + content
+    }
+
+    private static func signatureContent(_ identity: Identity?) -> String {
         if let rich = identity?.htmlSignature?.trimmingCharacters(in: .whitespacesAndNewlines), !rich.isEmpty, !plainText(fromHTML: rich).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || rich.contains("<img") {
             return Trackers.strip(rich).html
         }
@@ -261,10 +263,10 @@ public struct Draft: Codable, Hashable, Sendable, Identifiable {
     /// What you wrote yourself: the message without the quote it answers or forwards, and without the signature.
     public var ownText: String {
         if let mine = ownHTML { return plainText(fromHTML: mine) }
-        // Plain text: up to the quote's "wrote:" line or "Begin forwarded message:", leaving out quoted lines.
+        // Plain text: up to the quote's "wrote:" line or the forward header, leaving out quoted lines.
         var lines: [Substring] = []
         for line in body.split(separator: "\n", omittingEmptySubsequences: false) {
-            if line.hasPrefix("Begin forwarded message:") || (line.hasSuffix("wrote:") && line.hasPrefix("On ")) { break }
+            if line.hasPrefix(Self.forwardMarker) || (line.hasSuffix("wrote:") && line.hasPrefix("On ")) { break }
             if !line.hasPrefix(">") { lines.append(line) }
         }
         return lines.joined(separator: "\n")
@@ -273,7 +275,7 @@ public struct Draft: Codable, Hashable, Sendable, Identifiable {
     /// The HTML of what you wrote yourself, without the quote and the signature (nil for plain text).
     private var ownHTML: String? {
         guard var mine = html else { return nil }
-        for marker in ["<div class=\"wren-quote\"", "<div class=\"wren-signature\""] {
+        for marker in ["<div class=\"wren-quote\"", "<div class=\"wren-forward\"", "<div class=\"wren-signature\""] {
             if let r = mine.range(of: marker) { mine = String(mine[..<r.lowerBound]) }
         }
         return mine
@@ -292,9 +294,31 @@ public struct Draft: Codable, Hashable, Sendable, Identifiable {
         escapeHTML(text).replacingOccurrences(of: "\n", with: "<br>")
     }
 
+    static let forwardMarker = "---------- Forwarded message ---------"
+
+    /// The forward's header lines, as the web writes them.
+    static func forwardHeader(_ email: Email) -> [String] {
+        var header = [forwardMarker]
+        if let from = email.from, !from.isEmpty { header.append("From: " + from.map(\.formatted).joined(separator: ", ")) }
+        if let date = email.receivedAt { header.append("Date: " + date.formatted(date: .long, time: .shortened)) }
+        header.append("Subject: " + (email.subject ?? ""))
+        if let to = email.to, !to.isEmpty { header.append("To: " + to.map(\.formatted).joined(separator: ", ")) }
+        if let cc = email.cc, !cc.isEmpty { header.append("Cc: " + cc.map(\.email).joined(separator: ", ")) }
+        return header
+    }
+
+    /// The forwarded message under its header, in a `wren-forward` block (not folded away like a quote).
+    static func forwardedHTML(_ email: Email, header: [String]) -> String {
+        "<div class=\"wren-forward\">\(header.map(escapeHTML).joined(separator: "<br>"))<br><br>\(quoteBody(email))</div>"
+    }
+
+    private static func quoteBody(_ email: Email) -> String {
+        email.html.map { Trackers.strip($0).html } ?? "<pre style=\"white-space:pre-wrap;font-family:inherit\">\(escapeHTML(email.text))</pre>"
+    }
+
     /// The message being answered, in a blockquote as the web app quotes it, trackers taken out.
     static func quoted(_ email: Email, intro: String?) -> String {
-        let body = email.html.map { Trackers.strip($0).html } ?? "<pre style=\"white-space:pre-wrap;font-family:inherit\">\(escapeHTML(email.text))</pre>"
+        let body = quoteBody(email)
         let lead = intro.map { "<div>\(escapeHTML($0))</div>" } ?? ""
         return "<br><br><div class=\"wren-quote\">\(lead)<blockquote type=\"cite\" style=\"margin:0 0 0 .8ex;border-left:1px solid #ccc;padding-left:1ex\">\(body)</blockquote></div>"
     }
@@ -364,9 +388,10 @@ extension Draft {
 
 extension Identity {
     /// The identity a message was sent to, so a reply goes out from the same address; otherwise the first.
-    public static func best(for email: Email, among identities: [Identity]) -> Identity? {
+    /// The identity a message was sent to, else your Default From (Preferences), else the first.
+    public static func best(for email: Email, among identities: [Identity], defaultFrom: String? = nil) -> Identity? {
         let addressed = Set(((email.to ?? []) + (email.cc ?? []) + (email.from ?? [])).map { $0.email.lowercased() })
-        return identities.first { addressed.contains($0.email.lowercased()) } ?? identities.first
+        return identities.first { addressed.contains($0.email.lowercased()) } ?? preferred(defaultFrom, among: identities)
     }
 }
 
