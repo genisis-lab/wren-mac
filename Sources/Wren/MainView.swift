@@ -113,6 +113,7 @@ struct Sidebar: View {
                     }
                 }
             }
+            SavedSearchesSection()
         }
         .listStyle(.sidebar)
         .safeAreaInset(edge: .bottom) {
