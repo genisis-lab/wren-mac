@@ -21,6 +21,22 @@ struct PageWindows: Scene {
         .defaultSize(width: 900, height: 700)
         .commandsRemoved()
         .handlesExternalEvents(matching: [])
+
+        Window("Packages", id: "packages") {
+            PackagesWindow()
+                .environment(store)
+        }
+        .defaultSize(width: 640, height: 600)
+        .commandsRemoved()
+        .handlesExternalEvents(matching: [])
+
+        Window("Subscriptions", id: "subscriptions") {
+            SubscriptionsWindow()
+                .environment(store)
+        }
+        .defaultSize(width: 700, height: 560)
+        .commandsRemoved()
+        .handlesExternalEvents(matching: [])
     }
 }
 
@@ -40,6 +56,14 @@ struct PageWindowItems: View {
             Button("Calendar") { openWindow(id: "calendar") }
                 .keyboardShortcut("k", modifiers: [.command, .option])
         }
-        if contacts || calendar { Divider() }
+        let packages = store.anyLogin(has: Feature.packages)
+        let subscriptions = store.anyLogin(has: Feature.subscriptions)
+        if packages {
+            Button("Packages") { openWindow(id: "packages") }
+        }
+        if subscriptions {
+            Button("Subscriptions") { openWindow(id: "subscriptions") }
+        }
+        if contacts || calendar || packages || subscriptions { Divider() }
     }
 }
