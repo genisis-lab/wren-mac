@@ -264,7 +264,7 @@ struct Demo: ViewModifier {
         store.selectAll()
         await wait(1.5)
         await shoot("select-all", in: dir)
-        store.selectedThreads = []
+        store.clearSelection()
         await wait(1)
 
         // The sheets.
