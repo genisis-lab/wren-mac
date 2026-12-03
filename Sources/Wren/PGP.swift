@@ -108,6 +108,36 @@ final class PGP {
         return info
     }
 
+    /// A private key from the person (a backup file, or one just made), opened with its passphrase and kept in the
+    /// keychain as `restore` keeps one. It is checked first, so a wrong passphrase keeps nothing.
+    func keep(_ login: Login, armored: String, passphrase: String) async throws -> KeyInfo {
+        let expected = generation(for: login.id)
+        let info = try describe(await call("unlock", [login.id, armored, passphrase]))
+        try await requireCurrent(expected, login: login.id)
+        do {
+            try Keychain.save(armored, username: login.username, server: login.client.server, kind: "PGP")
+        } catch {
+            kept[login.id] = armored
+        }
+        keys[login.id] = info
+        unlocked.insert(login.id)
+        return info
+    }
+
+    /// The armored private key kept on this Mac (still protected by its passphrase), to back it up.
+    func keptPrivateKey(_ login: Login) -> String? {
+        armored(login)
+    }
+
+    /// A new key protected by the passphrase: its armored private and public keys.
+    func generate(name: String, email: String, passphrase: String) async throws -> (privateKey: String, publicKey: String) {
+        let made = try await call("generateKey", [name, email, passphrase])
+        guard let r = made as? [String: Any], let priv = r["privateKey"] as? String, let pub = r["publicKey"] as? String else {
+            throw Failure("Wren’s PGP engine didn’t make a key")
+        }
+        return (priv, pub)
+    }
+
     func unlock(_ login: Login, passphrase: String) async throws {
         let expected = generation(for: login.id)
         guard let armored = armored(login) else { throw Failure("There’s no PGP key on this Mac. Restore yours in Settings → Encryption.") }
@@ -348,6 +378,7 @@ extension MailStore {
 
     /// The draft as it's saved and sent with Encrypt or Sign on: only ever the PGP text, never the plain one.
     /// Encrypted for every recipient and you (so Sent stays readable), with each file as name.pgp; just you, for a draft.
+    /// Pictures in the text are attached, as the web app sends them: PGP mail has no HTML to show them in.
     /// Throws, saying who, when someone has no key; nil when the passphrase prompt was cancelled.
     func sealed(_ draft: Draft, forSending: Bool) async throws -> Draft? {
         let encrypt = draft.encrypt == true
@@ -358,6 +389,7 @@ extension MailStore {
         guard let own = await pgp.key(login) else { throw PGP.Failure("Restore your PGP key in Settings → Encryption first, or turn off Encrypt and Sign.") }
         if sign, !(await pgp.unlockAsking(login)) { return nil }
         var out = draft
+        out.attachPictures()
         out.html = nil
         guard encrypt else {
             out.body = try await pgp.sign(draft.body, as: login.id)
@@ -381,8 +413,9 @@ extension MailStore {
         // shortcut: files are encrypted when the message is sent, not as they're added (the web app does both); a
         // draft closed with Encrypt on keeps its files as they were uploaded. Encrypt them on upload if that matters.
         if forSending {
+            let files = out.files
             out.files = []
-            for file in draft.files {
+            for file in files {
                 let data = try await login.client.download(BodyPart(blobId: file.blobId, size: file.size, name: file.name, type: file.type), account: draft.accountId)
                 let sealedFile = try await pgp.encryptFile(data, name: file.name, to: keys, signingAs: sign ? login.id : nil)
                 let blob = try await login.client.upload(sealedFile, type: "application/octet-stream", account: draft.accountId)

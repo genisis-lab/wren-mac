@@ -17,6 +17,8 @@ struct ComposeView: View {
     @State private var uploading = 0
     @State private var error: String?
     @State private var picking = false
+    /// What the file panel is for: pictures to put in the text (Insert Picture…), or files to attach.
+    @State private var picturesOnly = false
     @State private var scheduling = false
     @State private var sendAt = Date.now.addingTimeInterval(3600)
     /// Sent or deleted: nothing to save on close.
@@ -37,6 +39,12 @@ struct ComposeView: View {
     @AppStorage("warnBeforeSending") private var warnBeforeSending = true
     /// The background saves to Drafts (sending and closing wait for one under way, so the two don't both make a draft).
     @State private var copy = DraftCopy()
+    /// What the window says about them, under its title.
+    @State private var saveState = SaveState.idle
+    /// Naming a reply to save from what's written, and a short note once it's saved.
+    @State private var namingReply = false
+    @State private var replyName = ""
+    @State private var replyNote: String?
 
     enum Field: Hashable { case to, cc, bcc, subject }
 
@@ -64,8 +72,10 @@ struct ComposeView: View {
         address(focus).map { Addresses.typing($0.wrappedValue) } ?? ""
     }
 
+    private var mayWrite: Bool { store.canSend(draft) }
+
     private var canSend: Bool {
-        !busy && uploading == 0 && ((try? draft.recipients.isEmpty) == false) && !(draft.encrypt == true && !missingKeys.isEmpty)
+        mayWrite && !busy && uploading == 0 && ((try? draft.recipients.isEmpty) == false) && !(draft.encrypt == true && !missingKeys.isEmpty)
     }
 
     private var usesPGP: Bool { draft.encrypt == true || draft.sign == true }
@@ -101,11 +111,7 @@ struct ComposeView: View {
             Divider()
             FormatBar(state: format, editor: editor)
                 .disabled(usesPGP)
-            RichEditor(
-                html: draft.html ?? Draft.html(fromText: draft.body), startFocused: !draft.to.isEmpty, controller: editor, state: $format,
-                onChange: { draft.setHTML($0) }, onFiles: { attach(.success($0)) }
-            )
-            .id(editorVersion)
+            messageText
             if !draft.files.isEmpty || uploading > 0 {
                 Divider()
                 files
@@ -135,6 +141,7 @@ struct ComposeView: View {
             suggestion = 0
         }
         .navigationTitle(draft.subject.isEmpty ? "New Message" : draft.subject)
+        .navigationSubtitle(saveState.text)
         .toolbar {
             ToolbarItemGroup(placement: .navigation) {
                 Button {
@@ -142,33 +149,42 @@ struct ComposeView: View {
                 } label: {
                     if busy { ProgressView().controlSize(.small) } else { Label("Send", systemImage: "paperplane.fill") }
                 }
-                .help("Send (⇧⌘D)")
+                .help(mayWrite ? "Send (⇧⌘D)" : "You can read this shared mailbox, but not send from it")
                 .keyboardShortcut("d", modifiers: [.command, .shift])
                 .disabled(!canSend)
                 Menu {
-                    ForEach(SnoozeTime.choices(), id: \.title) { choice in
+                    ForEach(SnoozeTime.sendLaterChoices(), id: \.title) { choice in
                         Button("Send \(choice.title)") { send(at: choice.date) }
                     }
                     Divider()
-                    Button("Send Later…") { scheduling = true }
+                    Button("Send Later…") {
+                        sendAt = max(sendAt, Date.now.addingTimeInterval(3600))
+                        scheduling = true
+                    }
                 } label: {
                     Label("Send Later", systemImage: "clock")
                 }
-                .help("Send Later")
+                .help(mayWrite ? "Send Later" : "You can read this shared mailbox, but not send from it")
                 .disabled(!canSend)
             }
             ToolbarItemGroup(placement: .primaryAction) {
                 if store.hasWren(draft) { wrenOptions }
-                Button { picking = true } label: { Label("Attach", systemImage: "paperclip") }
+                savedReplies
+                Button { openFilePanel(pictures: false) } label: { Label("Attach", systemImage: "paperclip") }
                     .help("Attach Files (⇧⌘A)")
                     .keyboardShortcut("a", modifiers: [.command, .shift])
+                Button { openFilePanel(pictures: true) } label: { Label("Insert Picture", systemImage: "photo") }
+                    .help("Insert Picture")
                 Button { discard() } label: { Label("Delete Draft", systemImage: "trash") }
                     .help("Delete Draft")
             }
         }
-        .fileImporter(isPresented: $picking, allowedContentTypes: [.item], allowsMultipleSelection: true) { attach($0) }
+        .fileImporter(isPresented: $picking, allowedContentTypes: pickable, allowsMultipleSelection: true) { picked($0) }
         .sheet(isPresented: $scheduling) {
             ScheduleSheet(date: $sendAt) { send(at: sendAt) }
+        }
+        .sheet(isPresented: $namingReply) {
+            NameReplySheet(name: replyName) { await saveReply($0) }
         }
         .disabled(busy)
         .onAppear {
@@ -190,7 +206,7 @@ struct ComposeView: View {
         }
         .confirmationDialog(checking?.title ?? "", isPresented: Binding(get: { checking != nil }, set: { if !$0 { checking = nil } }), titleVisibility: .visible, presenting: checking) { check in
             Button(check.attachment ? "Send Without Attachment" : "Send Without Subject") { send(at: check.date, checked: true) }
-            if check.attachment { Button("Attach Files…") { picking = true } }
+            if check.attachment { Button("Attach Files…") { openFilePanel(pictures: false) } }
             Button("Cancel", role: .cancel) {}
         } message: { check in
             Text(check.message)
@@ -210,17 +226,23 @@ struct ComposeView: View {
             let after = Draft.signatureInner(list.first { $0.id == new })
             // A reply or forward started without one (Settings → Signatures) doesn't get one now.
             let html = draft.html ?? ""
-            if html.contains("<div class=\"wren-quote\""), !html.contains("<div class=\"wren-signature\"") { return }
+            if html.contains("<div class=\"wren-quote\"") || html.contains("<div class=\"wren-forward\""), !html.contains("<div class=\"wren-signature\"") { return }
             if before != after { editor.setSignature(after) }
         }
-        .task {
-            // Saved to Drafts every 30 seconds while there are changes, so a crash or a forced quit loses little.
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(30))
-                if !Task.isCancelled { await autosave() }
-            }
-        }
+        .background { autosaving }
         .onDisappear { saveOnClose() }
+    }
+
+    /// Saves to Drafts 1.5 seconds after typing stops, and again when Wren can be reached again, as on the web.
+    private var autosaving: some View {
+        Color.clear
+            .task(id: draft) {
+                if saveState == .saved, draft != saved { saveState = .idle }
+                try? await Task.sleep(for: .seconds(1.5))
+                // In a task of its own: the next change waits for a save under way rather than cutting it off.
+                if !Task.isCancelled { Task { await autosave() } }
+            }
+            .onChange(of: store.connections) { Task { await autosave() } }
     }
 
     /// Private link, Encrypt and Sign: Wren's own options, for accounts on a server that has them.
@@ -229,7 +251,7 @@ struct ComposeView: View {
         Menu {
             Picker("Send as Private Link", selection: $draft.privateLinkDays) {
                 Text("Off").tag(Int?.none)
-                ForEach([1, 7, 30], id: \.self) { Text($0 == 1 ? "For 1 Day" : "For \($0) Days").tag(Int?.some($0)) }
+                ForEach([(7, "1 Week"), (1, "1 Day"), (30, "1 Month")], id: \.0) { Text($0.1).tag(Int?.some($0.0)) }
             }
             .pickerStyle(.inline)
         } label: {
@@ -269,18 +291,57 @@ struct ComposeView: View {
     /// What the options do to this message, said plainly.
     @ViewBuilder
     private var notes: some View {
+        if let replyNote { note(replyNote, "doc.text") }
+        if !mayWrite {
+            note("You can read this shared mailbox, but not send from it.", "lock", .orange)
+        }
         if let days = draft.privateLinkDays {
             note("Sends as a private link that stops working after \(days == 1 ? "1 day" : "\(days) days").", "link")
         }
         if draft.encrypt == true {
             if missingKeys.isEmpty {
-                note("Encrypted for everyone you’re writing to\(draft.sign == true ? " and signed" : ""), as plain text.", "lock.fill")
+                note("Encrypted for everyone you’re writing to\(draft.sign == true ? " and signed" : ""), as plain text\(picturesNote).", "lock.fill")
             } else {
                 note("There’s no PGP key for \(missingKeys.joined(separator: ", ")). Remove them or turn off Encrypt.", "lock.trianglebadge.exclamationmark", .red)
             }
         } else if draft.sign == true {
-            note("Signed with your PGP key, as plain text.", "signature")
+            note("Signed with your PGP key, as plain text\(picturesNote).", "signature")
         }
+    }
+
+    /// The Saved Replies menu, when this draft's sign-in has them.
+    @ViewBuilder
+    private var savedReplies: some View {
+        if let login = store.savedReplyLogin(for: draft) {
+            SavedRepliesMenu(login: login, editor: editor) { askReplyName() }
+        }
+    }
+
+    /// Ask what to call the reply made from what's written (not the signature or the quote).
+    private func askReplyName() {
+        guard !MailStore.writtenHTML(of: draft).isEmpty else { return showReplyNote("Write something first") }
+        replyName = MailStore.suggestedReplyName(draft.subject)
+        namingReply = true
+    }
+
+    private func saveReply(_ name: String) async {
+        let html = MailStore.writtenHTML(of: draft)
+        if await store.createSavedReply(name: name, html: html, in: store.savedReplyLogin(for: draft)) {
+            showReplyNote("Saved “\(name)”")
+        }
+    }
+
+    private func showReplyNote(_ text: String) {
+        replyNote = text
+        Task {
+            try? await Task.sleep(for: .seconds(4))
+            if replyNote == text { replyNote = nil }
+        }
+    }
+
+    /// PGP mail is plain text, so pictures in the text go along as attachments (as from the web app).
+    private var picturesNote: String {
+        draft.picturesInText.isEmpty ? "" : ", with its pictures attached"
     }
 
     private func note(_ text: String, _ symbol: String, _ color: Color = .secondary) -> some View {
@@ -380,7 +441,7 @@ struct ComposeView: View {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(address.displayName).lineLimit(1)
                         if address.name?.isEmpty == false {
-                            Text(address.email).font(.caption).lineLimit(1).foregroundStyle(on ? AnyShapeStyle(.white.opacity(0.85)) : AnyShapeStyle(.secondary))
+                            Text(ContactGroups.shared.caption(for: address) ?? address.email).font(.caption).lineLimit(1).foregroundStyle(on ? AnyShapeStyle(.white.opacity(0.85)) : AnyShapeStyle(.secondary))
                         }
                     }
                     .foregroundStyle(on ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
@@ -409,7 +470,9 @@ struct ComposeView: View {
 
     private func accept(_ choice: EmailAddress) {
         guard let field = address(focus) else { return }
-        field.wrappedValue = Addresses.complete(field.wrappedValue, with: choice)
+        for person in ContactGroups.shared.members(of: choice) ?? [choice] {
+            field.wrappedValue = Addresses.complete(field.wrappedValue, with: person)
+        }
         suggestions = []
     }
 
@@ -440,6 +503,81 @@ struct ComposeView: View {
             }
             .padding(10)
         }
+    }
+
+    /// The text, showing the draft's pictures, and Edit → Insert Picture… for this window.
+    private var messageText: some View {
+        RichEditor(
+            html: draft.html ?? Draft.html(fromText: draft.body), startFocused: !draft.to.isEmpty, controller: editor, state: $format,
+            onChange: { draft.setHTML($0) }, onFiles: { add($0) }, onPicture: { addPicture($0, type: $1, name: Self.pastedName($1)) },
+            pictures: draft.pictures ?? [], picture: { [store, draft] in try await store.download($0, for: draft) }
+        )
+        .id(editorVersion)
+        .focusedSceneValue(\.insertPicture, pictureCommand)
+    }
+
+    private var pictureCommand: InsertPicture? {
+        busy ? nil : InsertPicture { openFilePanel(pictures: true) }
+    }
+
+    private var pickable: [UTType] { picturesOnly ? [.image] : [.item] }
+
+    /// Opens the file panel: pictures go in the text where you were typing, other files are attached.
+    private func openFilePanel(pictures: Bool) {
+        if pictures { editor.saveSelection() }
+        picturesOnly = pictures
+        picking = true
+    }
+
+    private func picked(_ result: Result<[URL], Error>) {
+        guard picturesOnly else { return attach(result) }
+        if case .success(let urls) = result { add(urls) }
+    }
+
+    /// Files dropped or pasted on the text, and pictures from Insert Picture…: pictures go in the text, as on the web,
+    /// and other files are attached. PGP mail goes as plain text, so with Encrypt or Sign on pictures are attached too.
+    private func add(_ urls: [URL]) {
+        let pictures = usesPGP ? [] : urls.filter(RichEditor.isPicture)
+        attach(.success(urls.filter { !pictures.contains($0) }))
+        for url in pictures {
+            let scoped = url.startAccessingSecurityScopedResource()
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            do {
+                let type = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+                addPicture(try Data(contentsOf: url), type: type, name: url.lastPathComponent)
+            } catch {
+                self.error = "\(url.lastPathComponent): \(error.localizedDescription)"
+            }
+        }
+    }
+
+    /// A picture into the text where you were typing: shown straight away from this Mac, and uploaded to go with the
+    /// message as an inline part, found by its Content-ID. With Encrypt or Sign on, it's attached instead.
+    private func addPicture(_ data: Data, type: String, name: String) {
+        let cid = usesPGP ? nil : Draft.File.newPictureID()
+        if let cid { editor.insertPicture(data, type: type, cid: cid, name: name) }
+        uploading += 1
+        let target = draft
+        Task {
+            do {
+                var file = try await store.upload(data, name: name, type: type, for: target)
+                if let cid {
+                    file.cid = cid
+                    draft.pictures = (draft.pictures ?? []) + [file]
+                } else {
+                    draft.files.append(file)
+                }
+            } catch {
+                if let cid { editor.removePicture(cid) }
+                self.error = "\(name): \(error.localizedDescription)"
+            }
+            uploading -= 1
+        }
+    }
+
+    /// A pasted picture's name, as it's attached or shown when the picture can't be.
+    private static func pastedName(_ type: String) -> String {
+        "Pasted Picture." + (UTType(mimeType: type)?.preferredFilenameExtension ?? "png")
     }
 
     private func attach(_ result: Result<[URL], Error>) {
@@ -477,22 +615,40 @@ struct ComposeView: View {
         error = nil
         Task {
             while copy.saving { try? await Task.sleep(for: .milliseconds(50)) }
+            // What goes, as far as it got, to keep if Wren can't be reached.
+            var waiting: Draft?
+            var savedAs: String?
             do {
                 // With Encrypt or Sign on, what's saved and sent is the PGP text; nil if the passphrase was cancelled.
                 guard var outgoing = try await store.sealed(draft, forSending: true) else {
                     busy = false
                     return
                 }
+                waiting = outgoing
                 // Saved first, so a failed send leaves the message in Drafts instead of losing it.
-                let id = try await store.save(outgoing)
-                draft.replaces = id
-                outgoing.replaces = id
+                let copied = try await store.saveCopy(outgoing)
+                outgoing.adopt(copied)
+                waiting = outgoing
+                savedAs = copied.id
+                draft.adopt(copied)
                 saved = draft
-                try await store.send(outgoing, savedAs: id, at: date, undo: draft)
+                copy.saved = copied
+                copy.latest = draft
+                try await store.send(outgoing, savedAs: copied.id, at: date, undo: draft)
                 done = true
                 dismiss()
             } catch {
-                self.error = error.localizedDescription + (draft.replaces == nil ? "" : " The message is in Drafts.")
+                if MailStore.isOffline(error), let waiting {
+                    // As on the web: it waits on this Mac and goes as soon as Wren can be reached (the sidebar says so).
+                    store.queueSend(waiting, at: date, savedAs: savedAs)
+                    done = true
+                    dismiss()
+                } else if MailStore.isOffline(error) {
+                    // Encrypting needs everyone's keys from Wren, so it can't be done offline.
+                    self.error = "You’re offline. Encrypted messages can be sent once you’re back online."
+                } else {
+                    self.error = error.localizedDescription + (draft.replaces == nil ? "" : " The message is in Drafts.")
+                }
             }
             busy = false
         }
@@ -522,26 +678,44 @@ struct ComposeView: View {
 
     private static func isBlank(_ d: Draft) -> Bool {
         [d.to, d.cc, d.bcc, d.subject, d.body].allSatisfy { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } && d.files.isEmpty
+            && d.picturesInText.isEmpty
     }
 
-    /// Changes so far into Drafts, replacing the last copy. Not with Encrypt or Sign on: sealing can ask for the
-    /// passphrase, which shouldn't pop up while you type; those are saved when the window closes.
+    /// Changes so far into Drafts, replacing the last copy, sealed as closing seals them: with Encrypt on, encrypted
+    /// for you (which needs no passphrase), never as plain text. Offline it's quiet, as on the web: the draft is
+    /// saved when the connection is back, or waits to go on Send.
     private func autosave() async {
         guard !copy.saving else { return }
         copy.saving = true
         defer { copy.saving = false }
-        while !Task.isCancelled && !done && !busy && uploading == 0 && !usesPGP && draft != saved && !Self.isBlank(draft) {
+        while !copy.closed && !done && !busy && uploading == 0 && draft != saved && !Self.isBlank(draft) {
+            saveState = .saving
             var snapshot = draft
-            guard let id = try? await store.save(snapshot) else { return }
-            copy.id = id
-            snapshot.replaces = id
-            saved = snapshot
-            draft.replaces = id
-            // If the editor changed during this write, immediately save the newer version.
+            do {
+                guard let sealed = try await store.sealed(snapshot, forSending: false) else { break }
+                let copied = try await store.saveCopy(sealed)
+                snapshot.adopt(copied)
+                copy.saved = copied
+                copy.latest = snapshot
+                saved = snapshot
+                // Its files have new ids in the new copy: the old ones went with the copy it replaced.
+                draft.adopt(copied)
+                if error?.hasPrefix(Self.notSaved) == true { error = nil }
+                // If the editor changed during this write, the newer version is saved straight after.
+                saveState = draft == saved ? .saved : .saving
+            } catch {
+                saveState = .idle
+                if !MailStore.isOffline(error) && !(error is NotConnected) { self.error = Self.notSaved + error.localizedDescription }
+                return
+            }
         }
+        if saveState == .saving { saveState = .idle }
     }
 
+    private static let notSaved = "Your draft couldn’t be saved: "
+
     private func saveOnClose() {
+        copy.closed = true
         let d = draft
         guard !done, d != saved, !Self.isBlank(d) else { return }
         let copy = copy
@@ -551,7 +725,9 @@ struct ComposeView: View {
             // A save still under way made a newer copy; this one replaces that.
             while copy.saving { try? await Task.sleep(for: .milliseconds(50)) }
             var d = d
-            if let id = copy.id { d.replaces = id }
+            if let newest = copy.saved { d.adopt(newest) }
+            // That save may have had the last changes already.
+            if d == copy.latest { return }
             do {
                 // With Encrypt on, a draft is kept encrypted for you, never as plain text.
                 guard let toSave = try await store.sealed(d, forSending: false) else { return }
@@ -560,6 +736,25 @@ struct ComposeView: View {
                 store.alert = "Your draft couldn’t be saved: \(error.localizedDescription)"
             }
         }
+    }
+}
+
+/// Edit → Insert Picture…, for the message window in front.
+struct InsertPicture {
+    let run: () -> Void
+}
+
+extension FocusedValues {
+    @Entry var insertPicture: InsertPicture?
+}
+
+/// Edit → Insert Picture…: pictures from a file panel, into the text of the message in front.
+struct InsertPictureCommand: View {
+    @FocusedValue(\.insertPicture) private var insertPicture
+
+    var body: some View {
+        Button("Insert Picture…") { insertPicture?.run() }
+            .disabled(insertPicture == nil)
     }
 }
 
@@ -577,9 +772,27 @@ struct SendCheck {
 /// the window has closed is still seen by the save on closing.
 @MainActor
 final class DraftCopy {
-    var id: String?
+    /// Its id, and the ids it gave the files and pictures.
+    var saved: SavedDraft?
+    /// What it holds, as written (before sealing), with those ids.
+    var latest: Draft?
     var saving = false
+    /// The window closed: saving in the background stops, and the save on closing does the rest.
+    var closed = false
     var deletion: Task<Void, Error>?
+}
+
+/// Saving to Drafts, said as on the web: "Saving…", then "Draft saved" until the next change.
+enum SaveState {
+    case idle, saving, saved
+
+    var text: String {
+        switch self {
+        case .idle: ""
+        case .saving: "Saving…"
+        case .saved: "Draft saved"
+        }
+    }
 }
 
 struct ScheduleSheet: View {
@@ -590,7 +803,7 @@ struct ScheduleSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("Send Later").font(.headline)
-            DatePicker("Send at", selection: $date, in: Date.now..., displayedComponents: [.date, .hourAndMinute])
+            DatePicker("Send at", selection: $date, in: Date.now.addingTimeInterval(60)..., displayedComponents: [.date, .hourAndMinute])
                 .datePickerStyle(.graphical)
                 .labelsHidden()
             HStack {

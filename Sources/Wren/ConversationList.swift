@@ -4,19 +4,18 @@ import WrenKit
 struct ConversationList: View {
     @Environment(MailStore.self) private var store
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         @Bindable var store = store
-        let showRecipients = store.currentRole == "sent" || store.currentRole == "drafts"
         List(selection: $store.selectedThreads) {
             ForEach(store.conversations) { conversation in
-                // Searching all mail: which mailbox each one is in.
-                let folder = store.searchingEverywhere ? store.mailbox(store.place(of: conversation.id))?.name : nil
-                ConversationRow(conversation: conversation, showRecipients: showRecipients, folder: folder)
+                ConversationRow(conversation: conversation)
                     .tag(conversation.id)
                     // Onto a sidebar mailbox or label (the whole selection, when this row is in it).
                     .draggable(store.dragPayload(for: conversation.id))
                     .modifier(RowActions(conversation: conversation))
+                    .listRowBackground(banded(conversation) ? UnreadBand() : nil)
             }
             if store.conversations.count < store.total {
                 LoadMoreRow()
@@ -41,15 +40,10 @@ struct ConversationList: View {
         .id(store.listEpoch)
         .overlay {
             if store.conversations.isEmpty && !store.isLoading {
-                if !store.search.isEmpty {
-                    ContentUnavailableView.search(text: store.search)
-                } else if store.unreadOnly {
-                    ContentUnavailableView("No Unread Messages", systemImage: "tray")
-                } else {
-                    ContentUnavailableView("No Messages", systemImage: "tray")
-                }
+                EmptyListView()
             }
         }
+        .safeAreaInset(edge: .top, spacing: 0) { ListHeader() }
         .navigationTitle(store.mailbox(store.selectedMailbox)?.name ?? "Wren")
         .navigationSubtitle(subtitle)
         .toolbar {
@@ -78,12 +72,71 @@ struct ConversationList: View {
         }
     }
 
+    /// In dark mode unread rows sit on a lighter band, as on the web; never a selected row, so the selection shows.
+    private func banded(_ conversation: Conversation) -> Bool {
+        colorScheme == .dark && !store.selectedThreads.contains(conversation.id) && store.isUnread(conversation)
+    }
+
     private var subtitle: String {
-        if !store.search.isEmpty { return store.total == 1 ? "1 result" : "\(store.total.formatted()) results" }
-        let unread = store.mailbox(store.selectedMailbox)?.unreadEmails ?? 0
+        if !store.search.isEmpty {
+            let found = store.total == 1 ? "1 result" : "\(store.total.formatted()) results"
+            // Words Wren can't search by aren't searched for, so it says so.
+            return store.unsearchable.isEmpty ? found : "\(found) · Can’t search by \(store.unsearchable.joined(separator: ", "))"
+        }
+        let unread = store.mailbox(store.selectedMailbox)?.unreadThreads ?? 0
         if store.unreadOnly { return store.total == 1 ? "1 unread conversation" : "\(store.total.formatted()) unread conversations" }
         let all = store.total == 1 ? "1 conversation" : "\(store.total.formatted()) conversations"
         return unread > 0 && store.currentRole != "drafts" ? "\(all), \(unread.formatted()) unread" : all
+    }
+}
+
+/// The bar above the list once every loaded row is selected and the list has more, as on the web: it offers every
+/// conversation the list finds, then says they're all selected, with a way to clear that.
+struct SelectAllBar: View {
+    @Environment(MailStore.self) private var store
+
+    var body: some View {
+        // Always there (empty when there's nothing to offer), so it sees each change of the selection.
+        VStack(spacing: 0) {
+            if store.offersSelectAll {
+                VStack(spacing: 2) {
+                    Text(message)
+                    Button(choice) {
+                        if store.selectsAll { store.clearSelection() } else { store.selectAll() }
+                    }
+                    .buttonStyle(.link)
+                }
+                .font(.callout)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity)
+                .padding(8)
+                .background(.bar)
+                Divider()
+            }
+        }
+        .onChange(of: store.selectedThreads) { store.selectionChanged() }
+    }
+
+    /// The list's name, or for a search the web's "Search results".
+    private var title: String {
+        store.search.trimmingCharacters(in: .whitespaces).isEmpty ? store.mailbox(store.selectedMailbox)?.name ?? "This Mailbox" : "Search results"
+    }
+
+    private var message: String {
+        store.selectsAll
+            ? "All \(store.total.formatted()) conversations in \(title) are selected."
+            : "All \(store.conversations.count.formatted()) conversations on this page are selected."
+    }
+
+    private var choice: String {
+        store.selectsAll ? "Clear selection" : "Select all \(store.total.formatted()) conversations in \(title)"
+    }
+}
+
+/// Dark mode's lighter band behind an unread row (white at 6%), rounded like the sidebar's drop highlight.
+private struct UnreadBand: View {
+    var body: some View {
+        RoundedRectangle(cornerRadius: 5).fill(Color.white.opacity(0.06))
     }
 }
 
@@ -93,26 +146,51 @@ private struct RowActions: ViewModifier {
     let conversation: Conversation
 
     func body(content: Content) -> some View {
-        swipes(spoken(content))
+        swipes(moves(marks(content)))
     }
 
-    /// VoiceOver's Actions rotor: what swipes and the right-click menu do.
-    private func spoken(_ content: Content) -> some View {
+    /// VoiceOver's Actions rotor: what swipes and the right-click menu do. First reading, stars and Important…
+    private func marks(_ content: Content) -> some View {
         let id = conversation.id
-        let unread = conversation.email.isUnread
+        let unread = store.isUnread(conversation)
+        let read: String = unread ? "Mark as Read" : "Mark as Unread"
+        let star: String = store.isStarred(conversation) ? "Remove Star" : "Add Star"
+        let important: String = store.isImportant(conversation) ? "Mark as Not Important" : "Mark as Important"
         return content
-            .accessibilityAction(named: unread ? "Mark as Read" : "Mark as Unread") {
+            .accessibilityAction(named: read) {
                 Task { await store.setRead([id], unread) }
             }
-            .accessibilityAction(named: conversation.email.isFlagged ? "Unflag" : "Flag") {
-                Task { await store.toggleFlag([id]) }
+            .accessibilityAction(named: star) {
+                Task { await store.toggleStar([id]) }
             }
+            .accessibilityAction(named: important) {
+                Task { await store.toggleImportant([id]) }
+            }
+    }
+
+    /// …then moving it (in Scheduled, stopping it or editing it), and opening it on its own.
+    @ViewBuilder
+    private func moves(_ content: some View) -> some View {
+        let id = conversation.id
+        if store.selectedView == .scheduled {
+            content
+                .accessibilityAction(named: "Stop Sending") { Task { await store.stopSending([id]) } }
+                .accessibilityAction(named: "Edit") { Task { await store.stopSending([id], edit: true) } }
+                .accessibilityAction(named: "Open in New Window") { store.openInWindow(id) }
+        } else {
+            movable(content)
+        }
+    }
+
+    private func movable(_ content: some View) -> some View {
+        let id = conversation.id
+        return content
             .accessibilityAction(named: store.canMoveToInbox ? "Move to Inbox" : "Archive") {
                 Task {
                     if store.canMoveToInbox { await store.moveToInbox([id]) } else { await store.archive([id]) }
                 }
             }
-            .accessibilityAction(named: store.currentRole == "trash" ? "Delete Forever" : "Move to Trash") {
+            .accessibilityAction(named: store.deletesForever ? "Delete Forever" : "Move to Trash") {
                 Task { await store.trash([id]) }
             }
             .accessibilityAction(named: "Open in New Window") { store.openInWindow(id) }
@@ -120,7 +198,8 @@ private struct RowActions: ViewModifier {
 
     private func swipes(_ content: some View) -> some View {
         let id = conversation.id
-        let unread = conversation.email.isUnread
+        let unread = store.isUnread(conversation)
+        let starred = store.isStarred(conversation)
         return content
             .swipeActions(edge: .leading) {
                 Button {
@@ -129,14 +208,23 @@ private struct RowActions: ViewModifier {
                     Label(unread ? "Read" : "Unread", systemImage: unread ? "envelope.open" : "envelope.badge")
                 }
                 .tint(.blue)
+                Button {
+                    Task { await store.toggleStar([id]) }
+                } label: {
+                    Label(starred ? "Remove Star" : "Add Star", systemImage: starred ? "star.slash" : "star")
+                }
+                .tint(.orange)
             }
             .swipeActions(edge: .trailing) {
-                Button(role: .destructive) {
-                    Task { await store.trash([id]) }
-                } label: {
-                    Label("Trash", systemImage: "trash")
+                // Mail waiting to go out is stopped from its menu, not moved.
+                if store.selectedView != .scheduled {
+                    Button(role: .destructive) {
+                        Task { await store.trash([id]) }
+                    } label: {
+                        Label("Trash", systemImage: "trash")
+                    }
                 }
-                if !["archive", "drafts", "sent"].contains(store.currentRole ?? "") {
+                if !["archive", "drafts", "sent", "scheduled"].contains(store.currentRole ?? "") {
                     Button {
                         Task { await store.archive([id]) }
                     } label: {
@@ -172,18 +260,37 @@ struct LoadMoreRow: View {
     }
 }
 
+/// What a row shows besides its message, worked out by the store (which knows the account and where the row is).
+struct RowLook {
+    var summary: RowSummary
+    /// The role of the mailbox it's shown from (nil for a label).
+    var role: String?
+    /// Labels to show by the subject, three at most.
+    var labels: [RowLabel] = []
+    var inboxChip: Bool
+    /// Where it lives, when the list mixes places: its folder (searching all mail) or its account (All Inboxes).
+    var place: String?
+    /// When it comes back, in Snoozed.
+    var wakes: Date?
+    /// When it goes out, in Scheduled.
+    var sends: Date?
+
+    init(summary: RowSummary, role: String?) {
+        self.summary = summary
+        self.role = role
+        inboxChip = summary.inboxChip
+    }
+
+    /// "Draft" after the names, except in Drafts, where every row is one.
+    var showsDraft: Bool { summary.hasDraft && role != "drafts" }
+}
+
 struct ConversationRow: View {
     let conversation: Conversation
-    let showRecipients: Bool
-    var folder: String? = nil
+    @Environment(MailStore.self) private var store
+    @Environment(\.colorScheme) private var colorScheme
 
     private var email: Email { conversation.email }
-
-    private var who: String {
-        let people = showRecipients ? (email.to ?? []) : (email.from ?? [])
-        let names = people.map(\.displayName).joined(separator: ", ")
-        return names.isEmpty ? (showRecipients ? "No Recipients" : "Unknown Sender") : names
-    }
 
     private var subject: String {
         let s = email.subject ?? ""
@@ -191,43 +298,23 @@ struct ConversationRow: View {
     }
 
     var body: some View {
+        let look = store.look(of: conversation)
+        // Read rows are quieter in dark mode, as on the web (but not while selected).
+        let quiet = colorScheme == .dark && !look.summary.unread && !store.selectedThreads.contains(conversation.id)
         HStack(alignment: .top, spacing: 8) {
             Circle()
                 .fill(.tint)
                 .frame(width: 8, height: 8)
                 .padding(.top, 5)
-                .opacity(email.isUnread ? 1 : 0)
+                .opacity(look.summary.unread ? 1 : 0)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(who)
-                        .font(.body.weight(.semibold))
-                        .lineLimit(1)
-                    if conversation.count > 1 {
-                        Text(conversation.count.formatted())
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(.secondary)
-                    }
+                    RowNames(look: look, quiet: quiet)
                     Spacer(minLength: 4)
-                    if email.isFlagged {
-                        Image(systemName: "flag.fill").imageScale(.small).foregroundStyle(.orange)
-                    }
-                    if email.hasAttachment == true {
-                        Image(systemName: "paperclip").imageScale(.small).foregroundStyle(.secondary)
-                    }
-                    if let folder {
-                        Text(folder)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .padding(.horizontal, 5)
-                            .background(.quaternary.opacity(0.6), in: Capsule())
-                    }
-                    Text(listDate(email.receivedAt))
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
+                    RowMarkers(look: look, hasAttachment: email.hasAttachment == true)
+                    RowDate(date: look.sends ?? email.receivedAt, wakes: look.wakes)
                 }
-                Text(conversation.snippet?.subject.map(highlighted) ?? AttributedString(subject))
-                    .font(.subheadline)
-                    .lineLimit(1)
+                RowSubject(look: look, quiet: quiet, subject: conversation.snippet?.subject.map(highlighted) ?? AttributedString(subject), email: email)
                 Text(conversation.snippet?.preview.map(highlighted) ?? AttributedString(email.preview ?? ""))
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
@@ -236,7 +323,7 @@ struct ConversationRow: View {
         }
         .padding(.vertical, 4)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(accessibilityText)
+        .accessibilityLabel(accessibilityText(look))
     }
 
     /// The words a search matched, marked as Mail marks them.
@@ -251,28 +338,162 @@ struct ConversationRow: View {
         }
     }
 
-    private var accessibilityText: String {
+    private func accessibilityText(_ look: RowLook) -> String {
+        let summary = look.summary
         var parts: [String] = []
-        if email.isUnread { parts.append("Unread") }
-        if email.isFlagged { parts.append("Flagged") }
-        parts.append((showRecipients ? "To " : "From ") + who)
+        if summary.unread { parts.append("Unread") }
+        if summary.starred { parts.append("Starred") }
+        if summary.important { parts.append("Important") }
+        let names = summary.names.map(\.name).joined(separator: ", ")
+        if names.isEmpty {
+            parts.append(summary.toRecipients ? "No Recipients" : "Unknown Sender")
+        } else {
+            parts.append((summary.toRecipients ? "To " : "From ") + names)
+        }
+        if look.showsDraft { parts.append("Draft") }
         parts.append(subject)
-        if conversation.count > 1 { parts.append("\(conversation.count) messages") }
+        if summary.count > 1 { parts.append("\(summary.count) messages") }
         if email.hasAttachment == true { parts.append("Has attachments") }
-        if let folder { parts.append("In \(folder)") }
-        parts.append(listDate(email.receivedAt))
+        if look.inboxChip { parts.append("In Inbox") }
+        if email.nudged == true { parts.append(email.receivedAt.map { "No reply, sent \(snoozedText($0))" } ?? "No reply") }
+        if let code = email.code, !code.isEmpty { parts.append("Code \(code)") }
+        if !look.labels.isEmpty { parts.append("Labels " + look.labels.map(\.name).joined(separator: ", ")) }
+        if let place = look.place { parts.append("In \(place)") }
+        parts.append(look.wakes.map { "Comes back \(snoozedText($0))" } ?? look.sends.map { "Goes out \(ListDate.short($0))" } ?? ListDate.short(email.receivedAt))
         if let preview = email.preview, !preview.isEmpty { parts.append(preview) }
         return parts.joined(separator: ", ")
     }
 }
 
-/// Today's mail shows the time; this week's the weekday; older mail the date.
-func listDate(_ date: Date?, now: Date = .now, calendar: Calendar = .current) -> String {
-    guard let date else { return "" }
-    if calendar.isDateInToday(date) { return date.formatted(date: .omitted, time: .shortened) }
-    if calendar.isDateInYesterday(date) { return "Yesterday" }
-    if let days = calendar.dateComponents([.day], from: date, to: now).day, days < 7, days >= 0 { return date.formatted(.dateTime.weekday(.wide)) }
-    return date.formatted(date: .numeric, time: .omitted)
+/// Who's in a conversation (in bold whoever wrote something unread), how many messages, and "Draft" when one waits.
+private struct RowNames: View {
+    let look: RowLook
+    let quiet: Bool
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            names
+                .foregroundStyle(quiet ? HierarchicalShapeStyle.secondary : .primary)
+                .lineLimit(1)
+            if look.summary.count > 1 {
+                Text(look.summary.count.formatted())
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+            }
+            if look.showsDraft {
+                Text("Draft").foregroundStyle(.red)
+            }
+        }
+    }
+
+    /// The last three people, as the web names them; "To: " first in Sent and Drafts.
+    private var names: Text {
+        let people = look.summary.names
+        if people.isEmpty { return Text(look.summary.toRecipients ? "(No Recipients)" : "(Unknown)") }
+        var text = look.summary.toRecipients ? Text("To: ").foregroundStyle(.secondary) : Text(verbatim: "")
+        for (i, person) in people.enumerated() {
+            text = text + Text(verbatim: i > 0 ? ", " : "") + Text(verbatim: person.name).fontWeight(person.unread ? .semibold : .regular)
+        }
+        return text
+    }
+}
+
+/// The Inbox chip and the labels, then the subject (semibold when unread).
+private struct RowSubject: View {
+    let look: RowLook
+    let quiet: Bool
+    let subject: AttributedString
+    let email: Email
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
+            if look.inboxChip { Chip(text: "Inbox") }
+            ForEach(look.labels) { Chip(text: $0.name, tint: $0.color.map(Color.init(labelHex:))) }
+            Text(subject)
+                .font(.subheadline.weight(look.summary.unread ? .semibold : .regular))
+                .foregroundStyle(quiet ? HierarchicalShapeStyle.secondary : .primary)
+                .lineLimit(1)
+            RowExtras(email: email)
+        }
+    }
+}
+
+/// A star, Important and a paper clip, and where the row lives when the list mixes places.
+private struct RowMarkers: View {
+    let look: RowLook
+    let hasAttachment: Bool
+
+    var body: some View {
+        if look.summary.starred {
+            Image(systemName: "star.fill").imageScale(.small).foregroundStyle(Color.star)
+        }
+        if look.summary.important {
+            Image(systemName: "flag.fill").imageScale(.small).foregroundStyle(Color.star)
+        }
+        if hasAttachment {
+            Image(systemName: "paperclip").imageScale(.small).foregroundStyle(.secondary)
+        }
+        if let place = look.place {
+            Chip(text: place)
+        }
+    }
+}
+
+/// The date as the web writes it; in Snoozed, when the mail comes back.
+private struct RowDate: View {
+    let date: Date?
+    let wakes: Date?
+
+    var body: some View {
+        if let wakes {
+            Text(snoozedText(wakes)).font(.subheadline).foregroundStyle(.orange)
+        } else {
+            Text(ListDate.short(date)).font(.subheadline).foregroundStyle(.secondary)
+        }
+    }
+}
+
+/// A small grey tag: the Inbox, a label, or where a row lives.
+private struct Chip: View {
+    let text: String
+    /// A label's colour: the chip is filled with it (lightly) instead of grey.
+    var tint: Color?
+
+    var body: some View {
+        Text(text)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .padding(.horizontal, 5)
+            .background(fill, in: Capsule())
+    }
+
+    private var fill: AnyShapeStyle {
+        guard let tint else { return AnyShapeStyle(HierarchicalShapeStyle.quaternary.opacity(0.6)) }
+        return AnyShapeStyle(tint.opacity(0.28))
+    }
+}
+
+extension Color {
+    /// A label's "#rrggbb" (grey when it isn't one).
+    init(labelHex hex: String) {
+        let rgb = LabelColor.rgb(hex) ?? (r: 0.5, g: 0.5, b: 0.5)
+        self.init(red: rgb.r, green: rgb.g, blue: rgb.b)
+    }
+}
+
+extension Color {
+    /// The web's star (and Important) yellow, #f4b400.
+    static let star = Color(red: 244 / 255, green: 180 / 255, blue: 0)
+}
+
+/// When snoozed mail comes back, as the web says it: "in 3 hours", "tomorrow", or past a month the date in full.
+func snoozedText(_ date: Date, now: Date = .now) -> String {
+    guard let offset = ListDate.offset(of: date, from: now) else { return ListDate.long(date) }
+    let formatter = RelativeDateTimeFormatter()
+    formatter.dateTimeStyle = .named
+    formatter.unitsStyle = .full
+    return formatter.localizedString(from: offset)
 }
 
 /// The actions for some conversations, in the list's context menu.
@@ -283,34 +504,26 @@ struct MessageActions: View {
     var body: some View {
         let role = store.currentRole ?? ""
         let rows = store.conversations.filter { ids.contains($0.id) }
-        let anyUnread = rows.contains { $0.email.isUnread }
+        let anyUnread = rows.contains { store.isUnread($0) }
+        let starred = rows.allSatisfy { store.isStarred($0) }
+        let important = rows.allSatisfy { store.isImportant($0) }
         Button(anyUnread ? "Mark as Read" : "Mark as Unread") { Task { await store.setRead(ids, anyUnread) } }
-        Button(rows.allSatisfy(\.email.isFlagged) ? "Unflag" : "Flag") { Task { await store.toggleFlag(ids) } }
+        Button(starred ? "Remove Star" : "Add Star") { Task { await store.toggleStar(ids) } }
+        Button(important ? "Mark as Not Important" : "Mark as Important") { Task { await store.toggleImportant(ids) } }
         Divider()
-        if store.canMoveToInbox {
-            Button("Move to Inbox") { Task { await store.moveToInbox(ids) } }
+        if store.selectedView == .scheduled {
+            // Mail waiting to go out isn't moved or snoozed: it's stopped (back to Drafts), or stopped to change.
+            Button("Stop Sending") { Task { await store.stopSending(ids) } }
+            Button("Edit") { Task { await store.stopSending(ids, edit: true) } }
+                .disabled(ids.count != 1)
+        } else {
+            MoveActions(ids: ids, role: role)
         }
-        if !["archive", "drafts", "sent"].contains(role) {
-            Button("Archive") { Task { await store.archive(ids) } }
+        if store.canSnooze(ids) {
+            Menu("Snooze") { SnoozeChoices(store: store, ids: ids) }
         }
-        Button(role == "trash" ? "Delete Forever…" : "Move to Trash") { Task { await store.trash(ids) } }
-        if !["drafts", "sent"].contains(role) {
-            Button(role == "junk" ? "Not Junk" : "Move to Junk") { Task { await store.junk(ids) } }
-        }
-        if !store.moveTargets.isEmpty {
-            Menu("Move to") {
-                ForEach(store.moveTargets, id: \.self) { target in
-                    Button(MailStore.folderName(target)) { Task { await store.move(ids, toFolder: target) } }
-                }
-            }
-        }
-        if store.canSnooze {
-            Menu("Snooze") {
-                ForEach(SnoozeTime.choices(), id: \.title) { choice in
-                    Button(choice.title) { Task { await store.snooze(ids, until: choice.date) } }
-                }
-            }
-        }
+        if store.offersMoveToTab { MoveToTabMenu(ids: ids) }
+        ThreadActionItems(store: store, ids: ids)
         if let ref = store.selectedMailbox, ref != .allInboxes {
             Menu("Labels") {
                 ForEach(store.labels(in: ref)) { label in
@@ -322,6 +535,54 @@ struct MessageActions: View {
                 if !store.labels(in: ref).isEmpty { Divider() }
                 Button("New Label…") { store.labelEditor = LabelEdit(login: ref.login, account: ref.account, labelling: ids) }
             }
+        }
+    }
+}
+
+/// The context menu's moves: back to the Inbox, Archive, Trash, Junk and Move to.
+private struct MoveActions: View {
+    let ids: Set<String>
+    let role: String
+    @Environment(MailStore.self) private var store
+
+    var body: some View {
+        if store.offersMoveToInbox {
+            Button("Move to Inbox") { Task { await store.moveToInbox(ids) } }
+        }
+        if !["archive", "drafts", "sent"].contains(role) {
+            Button("Archive") { Task { await store.archive(ids) } }
+        }
+        Button(store.deletesForever ? "Delete Forever…" : "Move to Trash") { Task { await store.trash(ids) } }
+        if !["drafts", "sent"].contains(role) {
+            Button(role == "junk" ? "Not Junk" : "Move to Junk") { Task { await store.junk(ids) } }
+        }
+        if !store.moveTargets.isEmpty {
+            Menu("Move to") {
+                ForEach(store.moveTargets, id: \.self) { target in
+                    Button(MailStore.folderName(target)) { Task { await store.move(ids, toFolder: target) } }
+                }
+            }
+        }
+    }
+}
+
+/// What the list says when it's empty: no matches for a search, no unread mail, or the web's words for the
+/// mailbox or view shown.
+private struct EmptyListView: View {
+    @Environment(MailStore.self) private var store
+
+    var body: some View {
+        if !store.search.isEmpty {
+            ContentUnavailableView.search(text: store.search)
+        } else if store.unreadOnly {
+            ContentUnavailableView("No Unread Messages", systemImage: "tray")
+        } else if let tab = store.shownInboxTab {
+            EmptyTabView(tab: tab)
+        } else if let box = store.mailbox(store.selectedMailbox) {
+            let empty = EmptyList.text(role: box.role, allInboxes: store.selectedMailbox == .allInboxes)
+            ContentUnavailableView(empty.title, systemImage: MailboxRow.icon(for: box), description: empty.message.map { Text($0) })
+        } else {
+            ContentUnavailableView("No Messages", systemImage: "tray")
         }
     }
 }

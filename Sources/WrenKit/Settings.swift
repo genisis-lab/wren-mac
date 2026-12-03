@@ -13,6 +13,32 @@ public struct Preferences: Codable, Hashable, Sendable {
     public var signatures: [String: String] = [:]
     public var signatureOnReplies = true
 
+    // Newer servers (the "settings" feature) also keep these for the account, as on the web; nil from an older one,
+    // where the Mac's own settings stand in.
+    /// How long a sent message waits so it can be undone, 0-30 seconds.
+    public var undoSendSeconds: Int?
+    /// "ask" or "always" (show remote pictures without asking).
+    public var showImages: String?
+    /// The Inbox split into Primary, Updates and Promotions.
+    public var inboxTabs: Bool?
+    /// Senders' pictures (Gravatars and brand logos; people on the server always show theirs).
+    public var senderPictures: Bool?
+    /// Shown, but changed only on the web: where mail is forwarded (nil when it isn't), whether sending is paused
+    /// for the account, and after how many days Trash and Spam are emptied.
+    public var forwardingTo: String?
+    public var sendingPaused: Bool?
+    public var retention: Retention?
+
+    public struct Retention: Codable, Hashable, Sendable {
+        public var trashDays: Int
+        public var spamDays: Int
+
+        public init(trashDays: Int, spamDays: Int) {
+            self.trashDays = trashDays
+            self.spamDays = spamDays
+        }
+    }
+
     public init() {}
 
     public init(from decoder: Decoder) throws {
@@ -21,6 +47,13 @@ public struct Preferences: Codable, Hashable, Sendable {
         signature = try c.decodeIfPresent(String.self, forKey: .signature) ?? ""
         signatures = try c.decodeIfPresent([String: String].self, forKey: .signatures) ?? [:]
         signatureOnReplies = try c.decodeIfPresent(Bool.self, forKey: .signatureOnReplies) ?? true
+        undoSendSeconds = try c.decodeIfPresent(Int.self, forKey: .undoSendSeconds)
+        showImages = try c.decodeIfPresent(String.self, forKey: .showImages)
+        inboxTabs = try c.decodeIfPresent(Bool.self, forKey: .inboxTabs)
+        senderPictures = try c.decodeIfPresent(Bool.self, forKey: .senderPictures)
+        forwardingTo = try c.decodeIfPresent(String.self, forKey: .forwardingTo)
+        sendingPaused = try c.decodeIfPresent(Bool.self, forKey: .sendingPaused)
+        retention = try c.decodeIfPresent(Retention.self, forKey: .retention)
     }
 
     /// The signature `address` uses: its own, or the default.
@@ -48,6 +81,10 @@ public struct Preferences: Codable, Hashable, Sendable {
         if defaultFrom.lowercased() != old.defaultFrom.lowercased() { p["defaultFrom"] = .string(defaultFrom) }
         if signature != old.signature { p["signature"] = .string(Self.isBlank(signature) ? "" : signature) }
         if signatureOnReplies != old.signatureOnReplies { p["signatureOnReplies"] = .bool(signatureOnReplies) }
+        if let v = undoSendSeconds, v != old.undoSendSeconds { p["undoSendSeconds"] = .number(Double(min(max(v, 0), 30))) }
+        if let v = showImages, v != old.showImages { p["showImages"] = .string(v) }
+        if let v = inboxTabs, v != old.inboxTabs { p["inboxTabs"] = .bool(v) }
+        if let v = senderPictures, v != old.senderPictures { p["senderPictures"] = .bool(v) }
         for address in Set(signatures.keys).union(old.signatures.keys) where signatures[address] != old.signatures[address] {
             // "/" and "~" are escaped in a patch path (RFC 6901).
             let key = address.replacingOccurrences(of: "~", with: "~0").replacingOccurrences(of: "/", with: "~1")

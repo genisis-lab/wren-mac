@@ -64,10 +64,10 @@ final class WrenKitTests: XCTestCase {
         XCTAssertEqual(d.identityId, "I1")
         XCTAssertEqual(d.inReplyTo, ["m1@example.com"])
         XCTAssertEqual(d.references, ["m0@example.com", "m1@example.com"])
-        XCTAssertTrue(d.body.hasPrefix("\n\nAda\nWren\n\n"), d.body)
+        XCTAssertTrue(d.body.hasPrefix("\n\n-- \nAda\nWren\n\n"), d.body)
         XCTAssertTrue(d.body.hasSuffix("Grace wrote:\n\n> Noon?\n>> earlier"), d.body)
         // The editor gets the quote as HTML: the original's text, escaped, in a blockquote.
-        XCTAssertTrue(d.html?.hasPrefix("<br><br><div class=\"wren-signature\">Ada<br>Wren</div><br><br><div class=\"wren-quote\"><div>") == true, d.html ?? "")
+        XCTAssertTrue(d.html?.hasPrefix("<br><br><div class=\"wren-signature\">-- <br>Ada<br>Wren</div><br><br><div class=\"wren-quote\"><div>") == true, d.html ?? "")
         XCTAssertTrue(d.html?.contains("<pre style=\"white-space:pre-wrap;font-family:inherit\">Noon?\n&gt; earlier</pre></blockquote>") == true, d.html ?? "")
         var rich = email
         rich.htmlBody = [BodyPart(partId: "h", size: 1, type: "text/html")]
@@ -169,13 +169,19 @@ final class WrenKitTests: XCTestCase {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: "UTC")!
         let date = { (text: String) in try! Date(text, strategy: .iso8601) }
-        // A Tuesday morning: tonight, tomorrow morning, and next Monday.
-        XCTAssertEqual(SnoozeTime.choices(now: date("2026-10-27T10:00:00Z"), calendar: calendar).map(\.date), [
-            date("2026-10-27T21:00:00Z"), date("2026-10-28T08:00:00Z"), date("2026-11-02T08:00:00Z"),
+        // A Tuesday morning: later today on the hour, tomorrow, Saturday and Monday, as on the web.
+        XCTAssertEqual(SnoozeTime.snoozeChoices(now: date("2026-10-27T10:20:00Z"), calendar: calendar).map(\.date), [
+            date("2026-10-27T13:00:00Z"), date("2026-10-28T08:00:00Z"), date("2026-10-31T08:00:00Z"), date("2026-11-02T08:00:00Z"),
         ])
-        // Late on a Monday: no "tonight", and next week means the Monday after.
-        XCTAssertEqual(SnoozeTime.choices(now: date("2026-11-02T22:00:00Z"), calendar: calendar).map(\.date), [
-            date("2026-11-03T08:00:00Z"), date("2026-11-09T08:00:00Z"),
+        // Monday evening: no "later today", and next week (and Saturday) are the ones coming.
+        XCTAssertEqual(SnoozeTime.snoozeChoices(now: date("2026-11-02T19:00:00Z"), calendar: calendar).map(\.date), [
+            date("2026-11-03T08:00:00Z"), date("2026-11-07T08:00:00Z"), date("2026-11-09T08:00:00Z"),
+        ])
+        // On a Saturday, this weekend is the next one.
+        XCTAssertEqual(SnoozeTime.snoozeChoices(now: date("2026-10-31T07:00:00Z"), calendar: calendar).map(\.date)[2], date("2026-11-07T08:00:00Z"))
+        // Sending later: tomorrow at 8 and 1, and Monday at 8 (a week on, on a Monday).
+        XCTAssertEqual(SnoozeTime.sendLaterChoices(now: date("2026-11-02T09:00:00Z"), calendar: calendar).map(\.date), [
+            date("2026-11-03T08:00:00Z"), date("2026-11-03T13:00:00Z"), date("2026-11-09T08:00:00Z"),
         ])
     }
 
@@ -228,10 +234,13 @@ final class WrenKitTests: XCTestCase {
             let body = try JSONDecoder().decode(JSON.self, from: Mock.body(of: request))
             XCTAssertEqual(body["using"], [.string(Capability.core), .string(Capability.mail), .string(Capability.submission), .string(Capability.snooze)])
             let calls = body["methodCalls"]?.array ?? []
-            XCTAssertEqual(calls.map { $0.array?[0] }, ["Email/query", "Email/get", "Thread/get", "SearchSnippet/get"])
+            XCTAssertEqual(calls.map { $0.array?[0] }, ["Email/query", "Email/get", "Thread/get", "Email/get", "SearchSnippet/get"])
             XCTAssertEqual(calls[0].array?[1]["filter"], ["inMailbox": "inbox", "text": "lunch"])
+            XCTAssertEqual(calls[1].array?[1]["properties"]?.array?.last, "snoozed")
             XCTAssertEqual(calls[2].array?[1]["#ids"]?["path"], "/list/*/threadId")
-            XCTAssertEqual(calls[3].array?[1]["#emailIds"]?["path"], "/ids")
+            XCTAssertEqual(calls[3].array?[1]["#ids"]?["path"], "/list/*/emailIds")
+            XCTAssertEqual(calls[3].array?[1]["properties"], ["threadId", "mailboxIds", "keywords", "from", "receivedAt"])
+            XCTAssertEqual(calls[4].array?[1]["#emailIds"]?["path"], "/ids")
             return ["methodResponses": [
                 ["Email/query", ["ids": ["M1"], "total": 7], "0"],
                 ["Email/get", ["list": [[
@@ -239,18 +248,23 @@ final class WrenKitTests: XCTestCase {
                     "from": [["name": nil, "email": "grace@example.com"]], "subject": "Lunch", "receivedAt": "2026-10-26T09:30:00Z",
                 ]]], "1"],
                 ["Thread/get", ["list": [["id": "T1", "emailIds": ["M0", "M1"]]]], "2"],
-                ["SearchSnippet/get", ["list": [["emailId": "M1", "subject": "<mark>Lunch</mark>", "preview": nil]]], "3"],
+                ["Email/get", ["list": [
+                    ["id": "M0", "threadId": "T1", "mailboxIds": ["sent": true], "keywords": ["$seen": true], "from": [["name": "Ada", "email": "ada@wren.test"]], "receivedAt": "2026-10-26T09:00:00Z"],
+                    ["id": "M1", "threadId": "T1", "mailboxIds": ["inbox": true], "keywords": ["$seen": true], "from": [["name": nil, "email": "grace@example.com"]], "receivedAt": "2026-10-26T09:30:00Z"],
+                ]], "3"],
+                ["SearchSnippet/get", ["list": [["emailId": "M1", "subject": "<mark>Lunch</mark>", "preview": nil]]], "4"],
             ]]
         }
         let session = try await client.connect()
         XCTAssertEqual(session.mailAccounts.map(\.id), ["u1", "u2"])
         XCTAssertEqual(session.mailAccounts.map(\.canSnooze), [true, false])
-        let page = try await client.conversations(account: "u1", mailbox: "inbox", search: " lunch ", limit: 50)
+        let page = try await client.conversations(account: "u1", mailbox: "inbox", search: SearchQuery(" lunch ", mailboxes: []).filter, limit: 50)
         XCTAssertEqual(page.total, 7)
         XCTAssertEqual(page.list.first?.count, 2)
         XCTAssertEqual(page.list.first?.email.receivedAt, Date(timeIntervalSince1970: 1_793_007_000))
         XCTAssertEqual(page.list.first?.email.isUnread, false)
         XCTAssertEqual(page.list.first?.snippet, SearchSnippet(subject: "<mark>Lunch</mark>"))
+        XCTAssertEqual(page.list.first?.members?.map(\.id), ["M0", "M1"])
     }
 
     func testTrackingPicturesAreRemovedAndCounted() {
@@ -307,11 +321,11 @@ final class WrenKitTests: XCTestCase {
     func testSignaturesKeepTheirFormatting() {
         let rich = Identity(id: "I1", name: "Ada", email: "ada@wren.test", textSignature: "Ada Wren", htmlSignature: "<b>Ada</b> <a href=\"https://wren.test\">Wren</a>")
         let d = Draft.new(account: "u1", identity: rich)
-        XCTAssertEqual(d.html, "<br><br><div class=\"wren-signature\"><b>Ada</b> <a href=\"https://wren.test\">Wren</a></div>")
-        XCTAssertEqual(d.body, "\n\nAda Wren")
+        XCTAssertEqual(d.html, "<br><br><div class=\"wren-signature\">-- <br><b>Ada</b> <a href=\"https://wren.test\">Wren</a></div>")
+        XCTAssertEqual(d.body, "\n\n-- \nAda Wren")
         // No HTML one: the plain one, escaped; none at all: nothing, and no HTML part.
         let plain = Identity(id: "I2", name: "Ada", email: "ada@wren.test", textSignature: "A <b>")
-        XCTAssertEqual(Draft.signatureInner(plain), "A &lt;b&gt;")
+        XCTAssertEqual(Draft.signatureInner(plain), "-- <br>A &lt;b&gt;")
         XCTAssertNil(Draft.new(account: "u1", identity: Identity(id: "I3", name: "", email: "x@wren.test")).html)
         XCTAssertEqual(Draft.signatureInner(Identity(id: "I4", name: "", email: "x@wren.test", textSignature: "", htmlSignature: "<p><br></p>")), "")
     }
@@ -322,8 +336,8 @@ final class WrenKitTests: XCTestCase {
         XCTAssertEqual(d.to, "grace@example.com, bob@example.com, dan@example.com")
         XCTAssertEqual(d.cc, "carol@example.com")
         XCTAssertEqual(d.subject, "Lunch on Friday?")
-        XCTAssertEqual(d.body, "Hi Grace,\nNoon?\n\nAda")
-        XCTAssertEqual(d.html, "Hi Grace,<br>Noon?<br><br><div class=\"wren-signature\">Ada</div>")
+        XCTAssertEqual(d.body, "Hi Grace,\nNoon?\n\n-- \nAda")
+        XCTAssertEqual(d.html, "Hi Grace,<br>Noon?<br><br><div class=\"wren-signature\">-- <br>Ada</div>")
         XCTAssertTrue(d.files.isEmpty)
         XCTAssertEqual(Draft.mailto(URL(string: "MAILTO:?subject=Hi")!, account: "u1", identity: nil).to, "")
     }
@@ -759,5 +773,46 @@ final class Mock: URLProtocol {
         } catch {
             client?.urlProtocol(self, didFailWithError: error)
         }
+    }
+}
+
+extension WrenKitTests {
+    func testForwardUsesTheWebsHeaderAndClass() {
+        let me = Identity(id: "I1", name: "Ada", email: "ada@wren.test")
+        let email = Email(id: "m1", threadId: "t", mailboxIds: [:], keywords: [:], from: [EmailAddress(name: "Grace", email: "grace@example.com")],
+                          to: [EmailAddress(email: "ada@wren.test")], cc: [EmailAddress(name: "Bob", email: "bob@example.com")], subject: "Lunch?")
+        let d = Draft.forward(email, account: "u1", identities: [me])
+        let lines = d.body.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        XCTAssertTrue(lines.contains("---------- Forwarded message ---------"), d.body)
+        XCTAssertFalse(d.body.contains("Begin forwarded message:"))
+        XCTAssertTrue(lines.contains("Cc: bob@example.com"), d.body)
+        XCTAssertTrue(d.html?.contains("<div class=\"wren-forward\">---------- Forwarded message ---------<br>From: Grace") == true, d.html ?? "")
+        XCTAssertFalse(d.html?.contains("wren-quote") == true || d.html?.contains("<blockquote") == true)
+        XCTAssertEqual(d.ownText.trimmingCharacters(in: .whitespacesAndNewlines), "")
+    }
+
+    func testRepliesFallBackToTheDefaultFrom() {
+        let a = Identity(id: "I1", name: "A", email: "a@wren.test")
+        let b = Identity(id: "I2", name: "B", email: "b@wren.test")
+        var email = Email(id: "m1", threadId: "t", mailboxIds: [:], keywords: [:], from: [EmailAddress(email: "grace@example.com")], to: [EmailAddress(email: "list@example.com")])
+        XCTAssertEqual(Draft.reply(to: email, all: false, account: "u1", identities: [a, b], defaultFrom: "B@wren.test").identityId, "I2")
+        XCTAssertEqual(Draft.reply(to: email, all: false, account: "u1", identities: [a, b]).identityId, "I1")
+        // Sent to one of your addresses: that one wins.
+        email.to = [EmailAddress(email: "a@wren.test")]
+        XCTAssertEqual(Draft.reply(to: email, all: false, account: "u1", identities: [a, b], defaultFrom: "b@wren.test").identityId, "I1")
+    }
+
+    func testOutOfOfficeLastDayRunsToTheEndOfThatDay() {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "Europe/Berlin")!
+        let noon = cal.date(from: DateComponents(year: 2026, month: 12, day: 5, hour: 12))!
+        let end = VacationResponse.endOfDay(noon, calendar: cal)
+        let parts = cal.dateComponents([.day, .hour, .minute, .second], from: end)
+        XCTAssertEqual([parts.day, parts.hour, parts.minute, parts.second], [5, 23, 59, 59])
+    }
+
+    func testWebSettingsLinks() {
+        let server = URL(string: "https://mail.example.com")!
+        XCTAssertEqual(ServerAddress.settingsURL(server: server, tab: "security")?.absoluteString, "https://mail.example.com/settings/security")
     }
 }

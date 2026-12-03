@@ -2,6 +2,13 @@ import Foundation
 
 /// What the message list shows of each conversation.
 let listProperties: JSON = ["threadId", "mailboxIds", "keywords", "from", "to", "subject", "receivedAt", "preview", "hasAttachment"]
+/// What the list needs of the other messages in each conversation: who wrote them, when, where they are, and whether
+/// they're read.
+let memberProperties: JSON = ["threadId", "mailboxIds", "keywords", "from", "receivedAt"]
+/// The most ids a /get call asks for (RFC 8620's maxObjectsInGet; Wren's is 500).
+let idsPerGet = 500
+/// The most messages one Email/set changes (RFC 8620's maxObjectsInSet; Wren's is 500 too).
+let idsPerSet = 500
 /// What the reader needs of each message (and the invitation in it, from a server with Wren's extension).
 let fullProperties = [
     "threadId", "mailboxIds", "keywords", "from", "to", "cc", "bcc", "replyTo", "subject", "receivedAt", "preview", "hasAttachment",
@@ -9,8 +16,17 @@ let fullProperties = [
 ]
 
 extension JMAPClient {
+    /// What a Wren server shares with apps in this account beyond JMAP (none from other servers): see `Feature`.
+    func features(_ account: String) async throws -> Set<String> {
+        let session = try await currentSession()
+        guard session.capabilities[Capability.wren] != nil else { return [] }
+        return Set(session.accounts[account]?.accountCapabilities[Capability.wren]?["features"]?.array?.compactMap(\.string) ?? [])
+    }
+
     public func mailboxes(account: String) async throws -> [Mailbox] {
-        let r = try await call([("Mailbox/get", ["accountId": .string(account), "properties": ["name", "role", "sortOrder", "totalEmails", "unreadEmails"]])])
+        let colors = try await features(account).contains(Feature.labelColors)
+        let properties: [String] = ["name", "role", "sortOrder", "totalEmails", "unreadEmails", "totalThreads", "unreadThreads"] + (colors ? ["color"] : [])
+        let r = try await call([("Mailbox/get", ["accountId": .string(account), "properties": .array(properties.map(JSON.string))])])
         return try (r[0]["list"] ?? []).decode([Mailbox].self).sorted { ($0.sortOrder, $0.name) < ($1.sortOrder, $1.name) }
     }
 
@@ -38,39 +54,103 @@ extension JMAPClient {
         return try (r[0]["list"] ?? []).decode([Identity].self)
     }
 
-    /// The newest `limit` conversations in a mailbox, optionally matching a search, and how many there are in all.
-    /// With `unreadOnly`, just the conversations with unread mail there.
+    /// The newest `limit` conversations in a mailbox, optionally matching a search (a `SearchQuery`'s filter), and
+    /// how many there are in all. With `unreadOnly`, just the conversations with unread mail there; with `keyword`,
+    /// just the ones with mail that has it (a view: Starred, Important).
     /// With `mailbox` nil, every mailbox but the ones in `excluding` (searching all mail, leaving out Trash and Junk).
-    public func conversations(account: String, mailbox: String?, excluding: [String] = [], search: String = "", unreadOnly: Bool = false, limit: Int) async throws -> (list: [Conversation], total: Int) {
-        var filter: [String: JSON] = [:]
-        if let mailbox { filter["inMailbox"] = .string(mailbox) } else if !excluding.isEmpty { filter["inMailboxOtherThan"] = .array(excluding.map(JSON.string)) }
-        if unreadOnly { filter["notKeyword"] = "$seen" }
-        let words = search.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !words.isEmpty { filter["text"] = .string(words) }
+    public func conversations(account: String, mailbox: String?, excluding: [String] = [], keyword: String? = nil, search: JSON? = nil, unreadOnly: Bool = false, category: String? = nil, nudged: Bool = false, limit: Int) async throws -> (list: [Conversation], total: Int) {
+        let filter = Self.listFilter(mailbox: mailbox, excluding: excluding, keyword: keyword, unreadOnly: unreadOnly, search: search, category: category, nudged: nudged)
         let a = JSON.string(account)
+        // When snoozed mail comes back, from a server with the snooze extension (naming a property a server
+        // doesn't know fails the request).
+        let snooze = try await currentSession().capabilities[Capability.snooze] != nil
+        let wren = try await features(account)
+        let properties = (listProperties.array ?? []) + (snooze ? ["snoozed"] : []) + Feature.listProperties(wren).map(JSON.string)
         var calls: [(String, JSON)] = [
             ("Email/query", [
-                "accountId": a, "filter": .object(filter), "sort": [["property": "receivedAt", "isAscending": false]],
+                "accountId": a, "filter": filter, "sort": [["property": "receivedAt", "isAscending": false]],
                 "collapseThreads": true, "limit": .number(Double(limit)), "calculateTotal": true,
             ]),
-            ("Email/get", ["accountId": a, "#ids": ["resultOf": "0", "name": "Email/query", "path": "/ids"], "properties": listProperties]),
+            ("Email/get", ["accountId": a, "#ids": ["resultOf": "0", "name": "Email/query", "path": "/ids"], "properties": .array(properties)]),
             ("Thread/get", ["accountId": a, "#ids": ["resultOf": "1", "name": "Email/get", "path": "/list/*/threadId"]]),
+            // Every message of those conversations, for who the rows name. More than one /get takes fails on its
+            // own (the calls after it still run), and is asked for again in parts.
+            ("Email/get", ["accountId": a, "#ids": ["resultOf": "2", "name": "Thread/get", "path": "/list/*/emailIds"], "properties": memberProperties]),
         ]
-        // A search also asks where each message matched, to mark the words in the list.
-        if !words.isEmpty {
-            calls.append(("SearchSnippet/get", ["accountId": a, "filter": .object(filter), "#emailIds": ["resultOf": "0", "name": "Email/query", "path": "/ids"]]))
+        // A search also asks where each message matched, to mark the words in the list (without the marks if that fails).
+        if search != nil {
+            calls.append(("SearchSnippet/get", ["accountId": a, "filter": filter, "#emailIds": ["resultOf": "0", "name": "Email/query", "path": "/ids"]]))
         }
-        let r = try await call(calls)
+        let r = try await call(calls, mayFail: [3, 4])
         let emails = try (r[1]["list"] ?? []).decode([Email].self)
         var counts: [String: Int] = [:]
+        var memberIds: [String] = []
         for t in r[2]["list"]?.array ?? [] {
             if let id = t["id"]?.string { counts[id] = t["emailIds"]?.array?.count }
+            memberIds += (t["emailIds"]?.array ?? []).compactMap(\.string)
         }
+        // Without them (when even the parts fail) each row names just its newest message's sender.
+        var members: [Email]?
+        if r.failed(3) {
+            members = try? await self.emails(memberIds, account: account, properties: memberProperties)
+        } else if let list = r[3]["list"] {
+            members = try? list.decode([Email].self)
+        }
+        let byThread = Dictionary(grouping: members ?? [], by: \.threadId)
         var snippets: [String: SearchSnippet] = [:]
-        for s in r[3]["list"]?.array ?? [] {
+        for s in r[4]["list"]?.array ?? [] {
             if let id = s["emailId"]?.string { snippets[id] = SearchSnippet(subject: s["subject"]?.string, preview: s["preview"]?.string) }
         }
-        return (emails.map { Conversation(email: $0, count: counts[$0.threadId] ?? 1, snippet: snippets[$0.id]) }, r[0]["total"]?.int ?? emails.count)
+        let list = emails.map { Conversation(email: $0, count: counts[$0.threadId] ?? 1, snippet: snippets[$0.id], members: byThread[$0.threadId]) }
+        return (list, r[0]["total"]?.int ?? emails.count)
+    }
+
+    /// The Email/query filter for a list: one mailbox's mail, or with `mailbox` nil all mail but what's in the
+    /// `excluding` mailboxes; and only mail with `keyword`, only unread mail, only what a search finds (a
+    /// `SearchQuery`'s filter), when asked. That's at most four parameters besides the search's (Wren takes 90).
+    /// Mail is left out with NOT inMailbox, not inMailboxOtherThan: on Wren a label is a mailbox too, so that would
+    /// still match labelled mail in Trash and Spam.
+    public static func listFilter(mailbox: String?, excluding: [String] = [], keyword: String? = nil, unreadOnly: Bool = false, search: JSON? = nil, category: String? = nil, nudged: Bool = false) -> JSON {
+        var condition: [String: JSON] = [:]
+        if let mailbox { condition["inMailbox"] = .string(mailbox) }
+        if let category { condition["category"] = .string(category) }
+        if let keyword { condition["hasKeyword"] = .string(keyword) }
+        if unreadOnly { condition["notKeyword"] = "$seen" }
+        var rest: [JSON] = []
+        // With `nudged` (an Inbox on a server that sends sent mail back when nobody replied) that mail comes too:
+        // the list's own condition or a nudged message, so the search stays out of the condition.
+        let withNudged = nudged && mailbox != nil
+        if let search {
+            // A search of one condition joins the list's own, unless they name the same property.
+            if !withNudged, let words = search.object, !words.keys.contains("operator"), Set(words.keys).isDisjoint(with: condition.keys) {
+                condition.merge(words) { mine, _ in mine }
+            } else {
+                rest.append(search)
+            }
+        }
+        if mailbox == nil, !excluding.isEmpty {
+            let outside: [JSON] = excluding.map { id in JSON.object(["inMailbox": .string(id)]) }
+            rest.append(["operator": "NOT", "conditions": .array(outside)])
+        }
+        var own: [JSON] = condition.isEmpty ? [] : [.object(condition)]
+        if withNudged {
+            var back: [String: JSON] = ["nudged": true]
+            if unreadOnly { back["notKeyword"] = "$seen" }
+            own = [["operator": "OR", "conditions": [.object(condition), .object(back)]]]
+        }
+        return allOf(own + rest) ?? [:]
+    }
+
+    /// Every one of these conditions: the one, or an AND of them, with the ANDs among them spliced in so the filter
+    /// stays shallow (Wren takes one nested at most six deep). Empty conditions match anything, so they go. Nil
+    /// when nothing is left.
+    static func allOf(_ conditions: [JSON]) -> JSON? {
+        let flat = conditions.flatMap { c -> [JSON] in
+            if c["operator"] == "AND", let inner = c["conditions"]?.array { return inner }
+            return c == [:] ? [] : [c]
+        }
+        if flat.count > 1 { return ["operator": "AND", "conditions": .array(flat)] }
+        return flat.first
     }
 
     /// What changed in an account's mail since a state (Email/changes, RFC 8620 5.2), following `hasMoreChanges` to
@@ -94,9 +174,19 @@ extension JMAPClient {
 
     /// Some messages as the list shows them (no bodies).
     public func emails(_ ids: [String], account: String) async throws -> [Email] {
-        guard !ids.isEmpty else { return [] }
-        let r = try await call([("Email/get", ["accountId": .string(account), "ids": .array(ids.map(JSON.string)), "properties": listProperties])])
-        return try (r[0]["list"] ?? []).decode([Email].self)
+        let wren = try await features(account)
+        return try await emails(ids, account: account, properties: .array((listProperties.array ?? []) + Feature.listProperties(wren).map(JSON.string)))
+    }
+
+    /// Some messages with just these properties, asked for in parts of as many as one /get takes.
+    func emails(_ ids: [String], account: String, properties: JSON) async throws -> [Email] {
+        var out: [Email] = []
+        for start in stride(from: 0, to: ids.count, by: idsPerGet) {
+            let part = ids[start..<min(start + idsPerGet, ids.count)]
+            let r = try await call([("Email/get", ["accountId": .string(account), "ids": .array(part.map(JSON.string)), "properties": properties])])
+            out += try (r[0]["list"] ?? []).decode([Email].self)
+        }
+        return out
     }
 
     /// Every message of a conversation, oldest first, with bodies.
@@ -106,6 +196,7 @@ extension JMAPClient {
         let session = try await currentSession()
         let wren = session.capabilities[Capability.wren] != nil ? session.accounts[account]?.accountCapabilities[Capability.wren] : nil
         let properties = fullProperties + (wren != nil ? ["invite"] : []) + (wren?["unsubscribe"]?.bool == true ? ["canUnsubscribe", "unsubscribed"] : [])
+            + Feature.readerProperties(Set(wren?["features"]?.array?.compactMap(\.string) ?? []))
         let r = try await call([
             ("Thread/get", ["accountId": a, "ids": [.string(threadId)]]),
             ("Email/get", [
@@ -116,17 +207,29 @@ extension JMAPClient {
         return try (r[1]["list"] ?? []).decode([Email].self)
     }
 
-    /// The messages of some conversations, with just what's needed to change them.
+    /// The messages of some conversations, with just what's needed to change them. As many conversations as one
+    /// /get takes at a time; more messages than that fail on their own, and are asked for again in parts.
     public func members(account: String, threadIds: [String]) async throws -> [Email] {
         let a = JSON.string(account)
-        let r = try await call([
-            ("Thread/get", ["accountId": a, "ids": .array(threadIds.map(JSON.string))]),
-            ("Email/get", [
-                "accountId": a, "#ids": ["resultOf": "0", "name": "Thread/get", "path": "/list/*/emailIds"],
-                "properties": ["threadId", "mailboxIds", "keywords", "receivedAt"],
-            ]),
-        ])
-        return try (r[1]["list"] ?? []).decode([Email].self)
+        var out: [Email] = []
+        for start in stride(from: 0, to: threadIds.count, by: idsPerGet) {
+            let part = threadIds[start..<min(start + idsPerGet, threadIds.count)]
+            let r = try await call([
+                ("Thread/get", ["accountId": a, "ids": .array(part.map(JSON.string))]),
+                ("Email/get", [
+                    "accountId": a, "#ids": ["resultOf": "0", "name": "Thread/get", "path": "/list/*/emailIds"],
+                    // Who sent each, too: an action on a whole conversation moves only mail you were sent to Spam.
+                    "properties": memberProperties,
+                ]),
+            ], mayFail: [1])
+            if r.failed(1) {
+                let ids = (r[0]["list"]?.array ?? []).flatMap { ($0["emailIds"]?.array ?? []).compactMap(\.string) }
+                out += try await emails(ids, account: account, properties: memberProperties)
+            } else {
+                out += try (r[1]["list"] ?? []).decode([Email].self)
+            }
+        }
+        return out
     }
 
     /// The out-of-office reply, for an account with the vacationresponse capability.
@@ -163,18 +266,23 @@ extension JMAPClient {
         }
     }
 
-    /// Apply patches (email id → PatchObject); throws if any is refused.
+    /// Apply patches (email id → PatchObject), as many as one Email/set takes at a time; throws if any is refused.
     public func update(account: String, _ patches: [String: JSON]) async throws {
-        guard !patches.isEmpty else { return }
-        let r = try await call([("Email/set", ["accountId": .string(account), "update": .object(patches)])])
-        try checkSet(r[0])
+        let all = patches.sorted { $0.key < $1.key }
+        for start in stride(from: 0, to: all.count, by: idsPerSet) {
+            let part = Dictionary(uniqueKeysWithValues: all[start..<min(start + idsPerSet, all.count)].map { ($0.key, $0.value) })
+            let r = try await call([("Email/set", ["accountId": .string(account), "update": .object(part)])])
+            try checkSet(r[0])
+        }
     }
 
-    /// Delete messages for good.
+    /// Delete messages for good, as many as one Email/set takes at a time.
     public func destroy(account: String, ids: [String]) async throws {
-        guard !ids.isEmpty else { return }
-        let r = try await call([("Email/set", ["accountId": .string(account), "destroy": .array(ids.map(JSON.string))])])
-        try checkSet(r[0])
+        for start in stride(from: 0, to: ids.count, by: idsPerSet) {
+            let part = ids[start..<min(start + idsPerSet, ids.count)]
+            let r = try await call([("Email/set", ["accountId": .string(account), "destroy": .array(part.map(JSON.string))])])
+            try checkSet(r[0])
+        }
     }
 
     /// Mark every unread message in a mailbox as read. Returns how many there were.
@@ -192,13 +300,19 @@ extension JMAPClient {
     }
 
     /// Change every message matching a filter, 500 at a time (the most Wren takes in one Email/set). Each round must
-    /// take its messages out of the filter, which is how the next round finds the rest.
-    private func each(_ filter: JSON, account: String, _ change: ([String]) -> [String: JSON]) async throws -> Int {
+    /// take its messages out of the filter, which is how the next round finds the rest. With `newestOnly`, a round
+    /// finds only the newest matching message of each conversation (what a star goes on).
+    func each(_ filter: JSON, newestOnly: Bool = false, account: String, _ change: ([String]) -> [String: JSON]) async throws -> Int {
         let a = JSON.string(account)
         var done = 0
+        var query: [String: JSON] = ["accountId": a, "filter": filter, "limit": .number(Double(idsPerSet))]
+        if newestOnly {
+            query["collapseThreads"] = true
+            query["sort"] = [["property": "receivedAt", "isAscending": false]]
+        }
         // shortcut: stops after 100,000 messages; run it again for a mailbox bigger than that.
         for _ in 0..<200 {
-            let found = try await call([("Email/query", ["accountId": a, "filter": filter, "limit": 500])])
+            let found = try await call([("Email/query", .object(query))])
             let ids = (found[0]["ids"]?.array ?? []).compactMap(\.string)
             guard !ids.isEmpty else { break }
             var args = change(ids)
@@ -210,15 +324,26 @@ extension JMAPClient {
         return done
     }
 
-    /// Save a draft into Drafts (replacing the one it was opened from) and return its new id.
-    public func save(_ draft: Draft, from identity: Identity, draftsMailbox: String) async throws -> String {
-        var args: [String: JSON] = ["accountId": .string(draft.accountId), "create": ["draft": try draft.emailObject(from: identity, draftsMailbox: draftsMailbox)]]
+    /// Save a draft into Drafts (replacing the one it was opened from). Wren gives the new draft its own copies of
+    /// the files the old one had, and deletes the old one with its copies, so the same request asks for the new
+    /// ids: carry on with `Draft.adopt`, or the next save names files that are gone.
+    public func save(_ draft: Draft, from identity: Identity, draftsMailbox: String) async throws -> SavedDraft {
+        let account = JSON.string(draft.accountId)
+        var args: [String: JSON] = ["accountId": account, "create": ["draft": try draft.emailObject(from: identity, draftsMailbox: draftsMailbox)]]
         if let old = draft.replaces { args["destroy"] = [.string(old)] }
-        let r = try await call([("Email/set", .object(args))])
+        let r = try await call([
+            ("Email/set", .object(args)),
+            // "#draft" is the id the new draft gets. A server that can't answer this still saves the draft.
+            ("Email/get", ["accountId": account, "ids": ["#draft"], "properties": ["attachments"],
+                           "bodyProperties": ["blobId", "name", "type", "size", "disposition", "cid"]]),
+        ], mayFail: [1])
         // The draft it replaces may already be gone (sent or deleted elsewhere); that's fine.
         try checkSet(r[0], ignoringMissing: true)
         guard let id = r[0]["created"]?["draft"]?["id"]?.string else { throw JMAPError.badResponse }
-        return id
+        guard let saved = r[1]["list"]?.array?.first(where: { $0["id"]?.string == id }),
+              let parts = try? (saved["attachments"] ?? []).decode([BodyPart].self)
+        else { return SavedDraft(id: id) }
+        return SavedDraft(id: id, blobIds: draft.blobIds(savedAs: parts))
     }
 
     /// Send a saved draft now, or hold it until `sendAt` (scheduled send), and file it in Sent. With `privateLinkDays`
@@ -269,6 +394,33 @@ extension JMAPClient {
             }
             return sub
         }.sorted { ($0.sendAt ?? .distantFuture) < ($1.sendAt ?? .distantFuture) }
+    }
+
+    /// The conversations with messages waiting to be sent (scheduled, or held for Undo Send), soonest first, and the
+    /// submissions holding them (to stop one, or open it to change): the Scheduled view.
+    public func scheduledConversations(account: String) async throws -> (list: [Conversation], submissions: [Submission]) {
+        let submissions = try await pendingSubmissions(account: account)
+        guard !submissions.isEmpty else { return ([], []) }
+        let emails = try await self.emails(submissions.map(\.emailId), account: account)
+        // Without the other messages each row is just its own.
+        let members = try? await self.members(account: account, threadIds: Array(Set(emails.map(\.threadId))))
+        return (Self.scheduledRows(submissions, emails: emails, members: members), submissions)
+    }
+
+    /// One row for each conversation, in the order its first message goes out, showing its newest message waiting to go.
+    static func scheduledRows(_ submissions: [Submission], emails: [Email], members: [Email]?) -> [Conversation] {
+        let byId = Dictionary(emails.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let byThread = Dictionary(grouping: members ?? [], by: \.threadId)
+        var seen: Set<String> = []
+        var rows: [Conversation] = []
+        for s in submissions.sorted(by: { ($0.sendAt ?? .distantFuture) < ($1.sendAt ?? .distantFuture) }) {
+            guard let email = byId[s.emailId], seen.insert(email.threadId).inserted else { continue }
+            let waiting = submissions.compactMap { byId[$0.emailId] }.filter { $0.threadId == email.threadId }
+            let newest = waiting.max { ($0.receivedAt ?? .distantPast) < ($1.receivedAt ?? .distantPast) } ?? email
+            let thread = byThread[email.threadId]
+            rows.append(Conversation(email: newest, count: thread?.count ?? waiting.count, members: thread))
+        }
+        return rows
     }
 
     /// Stop a held message from going out. It's back in Drafts; returns its id there (taking Wren's domain footer

@@ -6,34 +6,65 @@ It signs in with an app password and talks to your Wren server over JMAP
 mail apps have to be turned on in Wren (Admin → Settings & policies → Security).
 
 - Several Wren accounts (Settings → Accounts), with All Inboxes at the top of the sidebar
-- Mailboxes, labels and shared mailboxes in the sidebar, with unread counts and a Dock badge
+- Mailboxes, labels and shared mailboxes in the sidebar, with the web's views among each account's folders
+  in the web's order: Inbox, Starred, Snoozed, Important, Sent, Scheduled, Drafts, All Mail, then Archive,
+  Spam and Trash. Counted as on the web (conversations with unread mail; every conversation in Snoozed and
+  Scheduled, every message in Drafts), with a Dock badge of unread conversations. In Starred, Important
+  and All Mail an action takes the whole conversation, as on the web, and archived mail stays in the view
 - Opens with your mail showing, and shows what you've looked at when you're offline: the last list
   of each mailbox and the 150 conversations you opened most recently are kept on your Mac. What you
-  move, read, flag, label or snooze offline is sent when Wren can be reached again (even after quitting)
-- Conversations, search as you type with the matching words marked (in the mailbox you're looking at,
-  or All Mailboxes), and a reader that folds older messages
+  move, read, star, mark as important, label or snooze offline is sent when Wren can be reached again
+  (even after quitting). So is a message you send offline, as on the web: the sidebar says how many are
+  waiting, and one Wren then refuses is left in Drafts with a note. Encrypting needs everyone's keys from
+  Wren, so offline the message window asks you to send an encrypted message once you're back online
+- Conversations, and a reader that folds older messages. Search as you type with the matching words
+  marked, in the web's words (from:, to:, subject:, label:, in:, is:, has:attachment, before:, after:,
+  older_than:, newer_than:, larger:, smaller:, "quoted words", and -word to leave a word out): all mail
+  but Trash and Spam (in:anywhere looks there too), or just the mailbox you're looking at. Search
+  Options (the sliders by the search field) writes a search for you
+- Select from the Mailbox menu: All, None, Read, Unread, Starred or Unstarred. With every loaded
+  conversation selected, the bar above the list selects every one in the mailbox or search, and actions
+  then change them all on the server (Delete Forever still asks first)
+- Rows as on the web: the last three people in the conversation ("me" for you, bold when they wrote
+  something unread), stars and Important, "Draft", the Inbox and up to three labels, the account in All
+  Inboxes and when snoozed mail comes back; in dark mode unread rows sit on a lighter band
 - Double-click a conversation (or ⌘O) to open it in a window of its own; Print (⌘P); find words in a
   conversation (⌘F, then ⌘G); Raw Source (⌥⌘U) shows a message exactly as it arrived; View → Bigger
   and Smaller (⌘+, ⌘-) change the size of message text
 - Show only unread mail (⌘L, or the filter button above the list)
-- Archive, Trash, Junk, Move to Inbox (and Move to), flag, read/unread, labels and snooze, from the
-  toolbar, the Message menu, swipes, right-click and VoiceOver's actions; moves can be undone with ⌘Z.
-  Drag conversations onto a mailbox or label in the sidebar
+- Messages read as on the web: quoted history folds behind "•••" (it shows while you Find); in dark mode
+  ordinary mail goes dark while designed mail (newsletters, receipts) keeps its white page, and Dark
+  Background or Original Colours switches a message; wide newsletters shrink to fit, or scroll sideways
+- Archive, Trash, Junk, Move to Inbox (and Move to), stars (⇧⌘L), Important, read/unread, labels and
+  snooze, from the toolbar, the Message menu, swipes, right-click and VoiceOver's actions; moves can be
+  undone with ⌘Z. Drag conversations onto a mailbox or label in the sidebar. Snooze works everywhere but
+  Trash, Spam and Scheduled, as on the web, until one of the web's times or one you pick (Pick Date & Time…)
 - Right-click a mailbox to mark everything in it as read, or to empty the Trash or Junk; make, rename
   and delete labels there too
 - Compose in its own window: reply, reply all, forward (with attachments), attach files (or drop
-  them on the window), send now or later. Drafts are saved every 30 seconds while you write, and when
-  the window closes. Your signature from Wren keeps its formatting and changes with the From address
-- Undo Send: a sent message waits a few seconds (Settings → General) so ⌘Z or the Undo bar can stop it.
-  Mailbox → Scheduled Messages… shows everything waiting to go out, to stop or change
+  them on the window), put pictures in the text (paste, drop or Edit → Insert Picture…), send now or
+  later. Drafts are saved as you write, as on the web: 1.5 seconds after you stop typing (the window
+  says “Saving…”, then “Draft saved”), when Wren can be reached again, and when the window closes. With
+  Encrypt on they're saved encrypted. Your signature from Wren keeps its formatting and changes with the
+  From address
+- Undo Send: a sent message waits 5 seconds by default (Settings → General) so ⌘Z or the Undo bar can stop it.
+  Scheduled in the sidebar (or Mailbox → Scheduled Messages) shows everything waiting to go out; right-click
+  to Stop Sending or Edit
 - A reminder before sending without a subject, or without an attachment you mention
-- Formatting as you write: bold, italic, underline (⌘B, ⌘I, ⌘U), links (⌘K), bulleted and numbered
-  lists and quotes. It's sent as HTML with a plain-text copy, and replies keep the quoted message's HTML
+- Formatting as you write, as on the web: headings, bold, italic, underline (⌘B, ⌘I, ⌘U), strikethrough,
+  links (⌘K), bulleted and numbered lists, quotes, code and Remove Formatting. It's sent as HTML with a
+  plain-text copy, with pictures inline; replies, forwards and reopened drafts keep the HTML and its
+  pictures. PGP mail is plain text, so with Encrypt or Sign on pictures go as attachments, as on the web
 - Calendar invitations show a card with what, when, where and who's asking, and Accept, Maybe and
-  Decline (with a comment) send your answer to the organizer
+  Decline (with a comment) send your answer to the organizer. The card also says who is going, when it
+  repeats and the organizer's time zone, and has Join (for a meeting link) and Add to Calendar
+- Each message in a conversation has its own menu: Add Star, Mark Unread from Here, Delete This Message
+  (Delete Forever in the Trash); the header shows Bcc and Reply-To when there are any
+- Mail you sent says how it went, as on the web: "Not delivered." with the server's reply, "Sending…", or
+  "Scheduled to send" with Cancel
 - Mailing-list mail has an Unsubscribe button: Wren asks the list or writes to it for you, as on the web
   (with a Wren server that has it)
-- Send as a private link that stops working after 1, 7 or 30 days, as on the web
+- Send as a private link that stops working after 1 day, 1 week or 1 month, as on the web
 - PGP, the same as Wren on the web (Settings → Encryption): restore your key from the backup you made
   in Wren, read encrypted mail (inline and PGP/MIME) and check signatures, and encrypt and sign what
   you send when Wren knows a key for everyone you write to
@@ -77,7 +108,7 @@ mail apps have to be turned on in Wren (Admin → Settings & policies → Securi
   also from Spotlight and Siri
 - Updates itself (Wren → Check for Updates…, and hourly automatic checks), from this
   repository's releases
-- Mail's keyboard shortcuts (⌘N, ⌘R, ⇧⌘R, ⇧⌘F, ⇧⌘D, ⌃⌘A, ⇧⌘U, ⇧⌘L, ⇧⌘J, ⇧⌘N)
+- The web's one-key shortcuts (j, k, e, c, g then i, ...; Help → Keyboard Shortcuts…, off in Settings) and Mail's keyboard shortcuts (⌘N, ⌘R, ⇧⌘R, ⇧⌘F, ⇧⌘D, ⌃⌘A, ⇧⌘U, ⇧⌘L, ⇧⌘J, ⇧⌘N)
 
 ## Privacy and security
 
@@ -87,7 +118,8 @@ mail apps have to be turned on in Wren (Admin → Settings & policies → Securi
   account, and is deleted when you remove the account.
 - HTML mail is shown with JavaScript off, no cookies or storage, and a Content-Security-Policy
   that blocks everything from the web until you click **Load Remote Content** (or turn it on
-  in Settings → Viewing). Links open in your browser.
+  in Settings → Viewing). Links open in your browser; hovering one shows where it really goes, and one
+  whose text names another site (the classic phishing trick) asks before it opens.
 - Tracking pictures (tiny or hidden images, and known open trackers) are taken out of every
   message, even with remote content on, and the reader says how many. Links lose their tracking
   parameters (`utm_*`, `fbclid` and the like) and known redirect wrappers before they open. These
@@ -217,5 +249,5 @@ debug builds and only runs when `WREN_DEMO_OUT` is set.
 
 ## Not yet
 
-Pictures pasted on their own aren’t put in the message (attach them instead). Files you add with Encrypt on
-are encrypted when the message is sent, not as you add them (the web app does both).
+Files you add with Encrypt on are encrypted when the message is sent, not as you add them (the web app
+does both).

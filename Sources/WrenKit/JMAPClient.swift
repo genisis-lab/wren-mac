@@ -28,6 +28,11 @@ public enum JMAPError: Error, LocalizedError, Equatable {
 }
 
 public enum ServerAddress {
+    /// A page of Wren's settings on the web (`tab`: "security", "accounts"...), at https://<server>/settings/<tab>.
+    public static func settingsURL(server: URL, tab: String) -> URL? {
+        URL(string: "settings/\(tab)", relativeTo: server)?.absoluteURL
+    }
+
     /// The server's base URL from what someone typed ("mail.example.com", "https://mail.example.com/inbox").
     /// Only https, except on this Mac, so an app password never crosses the network in the clear.
     public static func url(from text: String) -> URL? {
@@ -45,15 +50,16 @@ public enum ServerAddress {
     }
 }
 
-/// The responses to one JMAP request, by call position. Throws on the first method error.
+/// The responses to one JMAP request, by call position. Throws on the first method error, except in the calls
+/// (by id) that may fail on their own.
 public struct Responses: Sendable {
     public let items: [(name: String, arguments: JSON, id: String)]
 
-    init(_ body: JSON) throws {
+    init(_ body: JSON, allowingErrorsIn mayFail: Set<String> = []) throws {
         guard let list = body["methodResponses"]?.array else { throw JMAPError.badResponse }
         items = try list.map { item in
             guard let a = item.array, a.count == 3, let name = a[0].string, let id = a[2].string else { throw JMAPError.badResponse }
-            if name == "error" { throw JMAPError.method(a[1]["type"]?.string ?? "serverFail", a[1]["description"]?.string) }
+            if name == "error", !mayFail.contains(id) { throw JMAPError.method(a[1]["type"]?.string ?? "serverFail", a[1]["description"]?.string) }
             return (name, a[1], id)
         }
     }
@@ -61,6 +67,11 @@ public struct Responses: Sendable {
     /// The arguments of the response to call `index` (the first, when a call answers more than once).
     public subscript(index: Int) -> JSON {
         items.first { $0.id == String(index) }?.arguments ?? .null
+    }
+
+    /// Whether call `index` failed (only a call that may fail gets this far).
+    public func failed(_ index: Int) -> Bool {
+        items.first { $0.id == String(index) }?.name == "error"
     }
 }
 
@@ -195,8 +206,9 @@ public actor JMAPClient {
         return name.isEmpty || name == "." || name == ".." ? nil : name
     }
 
-    /// Make method calls in one request. Call `i` has the id "i", for result references.
-    public func call(_ calls: [(String, JSON)]) async throws -> Responses {
+    /// Make method calls in one request. Call `i` has the id "i", for result references. A method error throws,
+    /// except in the calls listed in `mayFail` (see `Responses.failed`); the server still makes the calls after one.
+    public func call(_ calls: [(String, JSON)], mayFail: Set<Int> = []) async throws -> Responses {
         let session = try await currentSession()
         // The optional ones only when the server has them: naming one it doesn't know fails the whole request.
         let using = [Capability.core, Capability.mail, Capability.submission]
@@ -210,7 +222,7 @@ public actor JMAPClient {
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.httpBody = try JSONEncoder().encode(body)
-        return try await Responses(JSONDecoder().decode(JSON.self, from: send(request)))
+        return try await Responses(JSONDecoder().decode(JSON.self, from: send(request)), allowingErrorsIn: Set(mayFail.map(String.init)))
     }
 
     public func upload(_ data: Data, type: String, account: String) async throws -> UploadedBlob {
@@ -229,6 +241,19 @@ public actor JMAPClient {
         let link = expand(session.downloadUrl, ["accountId": account, "blobId": blobId, "name": part.name ?? "attachment", "type": part.type])
         guard let url = URL(string: link) else { throw JMAPError.badResponse }
         return try await send(URLRequest(url: url))
+    }
+
+    /// A sender's picture (the server's profile picture, Gravatar or company logo), or nil when there is none (404).
+    /// Asked for with the app password, like a download. Nil too when the server has no pictures to give.
+    public func avatar(address: String, account: String) async throws -> Data? {
+        let session = try await currentSession()
+        guard let template = session.avatarUrl else { return nil }
+        guard let url = URL(string: expand(template, ["accountId": account, "address": address])) else { throw JMAPError.badResponse }
+        do {
+            return try await send(URLRequest(url: url))
+        } catch JMAPError.http(404, _) {
+            return nil
+        }
     }
 
     #if canImport(Darwin)

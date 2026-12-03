@@ -23,7 +23,9 @@ struct MainView: View {
             Text(store.mailbox(store.selectedMailbox)?.name ?? "This Mailbox").tag(MailStore.SearchScope.mailbox)
         }
         .onAppear { store.undoManager = undoManager }
+        .modifier(KeyShortcutsHost())
         .sheet(item: $store.labelEditor) { LabelSheet(edit: $0) }
+        .sheet(item: $store.mailTransfer) { TransferSheet(transfer: $0) }
         .confirmationDialog(
             "Delete the label “\(store.mailbox(store.confirmingDeleteLabel)?.name ?? "")”?",
             isPresented: Binding(get: { store.confirmingDeleteLabel != nil }, set: { if !$0 { store.confirmingDeleteLabel = nil } }),
@@ -36,13 +38,15 @@ struct MainView: View {
             Text("Its mail stays where it is; only the label comes off.")
         }
         .sheet(isPresented: $store.showingScheduled) { ScheduledView() }
+        .modifier(SnoozePicker())
+        .modifier(ThreadActionSheets())
         .alert("Something went wrong", isPresented: Binding(get: { store.alert != nil }, set: { if !$0 { store.alert = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
             Text(store.alert ?? "")
         }
         .confirmationDialog(
-            "Delete these conversations forever?",
+            deleteTitle,
             isPresented: Binding(get: { store.confirmingDelete != nil }, set: { if !$0 { store.confirmingDelete = nil } }),
             titleVisibility: .visible,
             presenting: store.confirmingDelete
@@ -64,6 +68,11 @@ struct MainView: View {
             Text("You can’t undo this.")
         }
     }
+
+    /// Delete Forever's question: for every conversation the list finds, after "Select all", it says how many.
+    private var deleteTitle: String {
+        store.deletingAll ? "Delete all \(store.total.formatted()) conversations forever?" : "Delete these conversations forever?"
+    }
 }
 
 struct Sidebar: View {
@@ -84,7 +93,8 @@ struct Sidebar: View {
                     // Your own mail is "Mailboxes" with one sign-in, and the address with several; shared mailboxes go by their name.
                     let title = account.isPersonal ? (several ? login.username : "Mailboxes") : account.name
                     Section(title) {
-                        ForEach(boxes.filter { $0.role != nil }) { box in
+                        // The folders with the web's views among them (Starred, Important, All Mail, Scheduled).
+                        ForEach(store.sidebar(login, account: account)) { box in
                             let ref = MailboxRef(login: login.id, account: account.id, mailbox: box.id)
                             MailboxRow(mailbox: box).tag(ref)
                                 .contextMenu { MailboxActions(ref: ref) }
@@ -104,6 +114,7 @@ struct Sidebar: View {
                     }
                 }
             }
+            SavedSearchesSection()
         }
         .listStyle(.sidebar)
         .safeAreaInset(edge: .bottom) {
@@ -168,6 +179,12 @@ struct Sidebar: View {
                 notes.append(Note(text: who + (waiting == 1 ? "1 change" : "\(waiting) changes") + " waiting for the connection", icon: "arrow.triangle.2.circlepath",
                                   help: "What you did offline is sent to Wren when it can be reached again."))
             }
+            // Messages sent offline, as on the web.
+            let unsent = store.outbox.count(login.id)
+            if unsent > 0 {
+                notes.append(Note(text: who + (unsent == 1 ? "1 message is" : "\(unsent) messages are") + " waiting to send", icon: "paperplane",
+                                  help: store.outbox.problem(login.id) ?? "Sent as soon as Wren can be reached again."))
+            }
             if let quota = login.quota, quota.fraction >= 0.9 {
                 let full = quota.fraction.formatted(.percent.precision(.fractionLength(0)))
                 notes.append(Note(text: who + "Storage is \(full) full. Delete large messages to keep getting mail.", icon: "externaldrive.badge.exclamationmark", help: storageText(quota)))
@@ -201,6 +218,11 @@ struct UndoSendBar: View {
                     .truncationMode(.middle)
                     .help(pending.draft.subject.isEmpty ? "No Subject" : pending.draft.subject)
                 Spacer(minLength: 0)
+                if store.canSendNow(pending) {
+                    Button("Send Now") { Task { await store.sendNow(pending) } }
+                        .controlSize(.small)
+                        .fixedSize()
+                }
                 Button("Undo") { Task { await store.undoSend(pending) } }
                     .controlSize(.small)
                     .fixedSize()
@@ -299,9 +321,11 @@ struct MailboxActions: View {
         if ref != .allInboxes {
             Divider()
             Button("New Label…") { store.labelEditor = LabelEdit(login: ref.login, account: ref.account) }
+            Button("Export Mailbox…") { store.beginExport(ref) }.disabled(!store.canExport(ref))
             if let box, box.role == nil {
                 Button("Rename Label…") { store.labelEditor = LabelEdit(login: ref.login, account: ref.account, label: box.id, name: box.name) }
                 Button("Delete Label…") { store.confirmingDeleteLabel = ref }
+                if store.offersLabelColor(ref) { LabelColorMenu(ref: ref, current: box.color) }
             }
         }
     }
@@ -311,23 +335,30 @@ struct MailboxRow: View {
     let mailbox: Mailbox
 
     var body: some View {
-        Label(mailbox.name, systemImage: icon)
-            .badge(count)
+        // The web's counts: unread conversations, all of them in Snoozed and Scheduled, the messages in Drafts (see sidebarCount).
+        Label { Text(mailbox.name) } icon: { icon }
+            .badge(Mailbox.countText(mailbox.sidebarCount).map { Text($0) })
     }
 
-    /// Unread counts where they help; Drafts shows how many there are, as Mail does.
-    private var count: Int {
-        switch mailbox.role {
-        case "drafts": mailbox.totalEmails
-        case "sent", "archive", "trash": 0
-        default: mailbox.unreadEmails
+    /// The symbol; a label's is filled and in its colour.
+    @ViewBuilder
+    private var icon: some View {
+        if mailbox.role == nil, let color = mailbox.color {
+            Image(systemName: "tag.fill").foregroundStyle(Color(labelHex: color))
+        } else {
+            Image(systemName: Self.icon(for: mailbox))
         }
     }
 
-    private var icon: String {
+    /// A mailbox's or view's symbol, in the sidebar and when its list is empty.
+    static func icon(for mailbox: Mailbox) -> String {
         if mailbox.id == MailboxRef.allInboxes.mailbox { return "tray.2" }
         return switch mailbox.role {
         case "inbox": "tray"
+        case "flagged": "star"
+        case "important": "flag"
+        case "all": "tray.full"
+        case "scheduled": "clock"
         case "archive": "archivebox"
         case "drafts": "doc"
         case "sent": "paperplane"

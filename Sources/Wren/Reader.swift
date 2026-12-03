@@ -13,7 +13,8 @@ struct ReaderPane: View {
             switch store.selectedThreads.count {
             case 0: ContentUnavailableView("No Message Selected", systemImage: "envelope")
             case 1: ConversationView().id(store.threadId)
-            default: ContentUnavailableView("\(store.selectedThreads.count) Conversations Selected", systemImage: "tray.full")
+            // After "Select all", every conversation the list finds.
+            default: ContentUnavailableView("\(selectedCount.formatted()) Conversations Selected", systemImage: "tray.full")
             }
         }
         .task(id: store.selectedThreads) {
@@ -22,6 +23,9 @@ struct ReaderPane: View {
         .focusedSceneValue(\.printable, store.selectedThreads.count == 1 && !store.thread.isEmpty ? Printable(emails: store.thread) : nil)
         .toolbar { actions }
     }
+
+    /// How many conversations are selected: after "Select all", every one the list finds.
+    private var selectedCount: Int { store.selectsAll ? store.total : store.selectedThreads.count }
 
     private func compose(_ draft: Draft?) {
         if let draft { openWindow(id: "compose", value: draft) }
@@ -45,14 +49,14 @@ struct ReaderPane: View {
             } else {
                 Button { act { await $0.archive($1) } } label: { Label("Archive", systemImage: "archivebox") }
                     .help("Archive")
-                    .disabled(none || ["drafts", "sent"].contains(role))
+                    .disabled(none || ["drafts", "sent", "scheduled"].contains(role))
             }
-            Button { act { await $0.trash($1) } } label: { Label(role == "trash" ? "Delete Forever" : "Trash", systemImage: "trash") }
-                .help(role == "trash" ? "Delete Forever" : "Move to Trash")
-                .disabled(none)
+            Button { act { await $0.trash($1) } } label: { Label(store.deletesForever ? "Delete Forever" : "Trash", systemImage: "trash") }
+                .help(store.deletesForever ? "Delete Forever" : "Move to Trash")
+                .disabled(none || role == "scheduled")
             Button { act { await $0.junk($1) } } label: { Label(role == "junk" ? "Not Junk" : "Junk", systemImage: role == "junk" ? "tray.and.arrow.up" : "xmark.bin") }
                 .help(role == "junk" ? "Not Junk" : "Move to Junk")
-                .disabled(none || ["drafts", "sent"].contains(role))
+                .disabled(none || ["drafts", "sent", "scheduled"].contains(role))
         }
         ToolbarItemGroup {
             Button { compose(store.replyDraft(all: false)) } label: { Label("Reply", systemImage: "arrowshape.turn.up.left") }
@@ -66,20 +70,26 @@ struct ReaderPane: View {
                 .disabled(!store.canReply)
         }
         ToolbarItemGroup {
-            let flagged = store.selectionIsFlagged
-            Button { act { await $0.toggleFlag($1) } } label: { Label(flagged ? "Unflag" : "Flag", systemImage: flagged ? "flag.slash" : "flag") }
-                .help(flagged ? "Unflag" : "Flag")
+            let starred = store.selectionIsStarred
+            Button { act { await $0.toggleStar($1) } } label: { Label(starred ? "Remove Star" : "Add Star", systemImage: starred ? "star.slash" : "star") }
+                .help(starred ? "Remove Star" : "Add Star")
                 .disabled(none)
+            let important = store.selectionIsImportant
+            Button { act { await $0.toggleImportant($1) } } label: {
+                Label(important ? "Mark as Not Important" : "Mark as Important", systemImage: important ? "flag.slash" : "flag")
+            }
+            .help(important ? "Mark as Not Important" : "Mark as Important")
+            .disabled(none)
             Menu {
-                ForEach(SnoozeTime.choices(), id: \.title) { choice in
-                    Button(choice.title) { act { await $0.snooze($1, until: choice.date) } }
-                }
+                SnoozeChoices(store: store, ids: store.selectedThreads)
             } label: {
                 Label("Snooze", systemImage: "moon.zzz")
             }
             .help("Snooze")
-            .disabled(none || !store.canSnooze)
+            .disabled(none || !store.canSnooze(store.selectedThreads))
         }
+        // Last, so it sits by the search field at the toolbar's end.
+        ToolbarItem { SearchOptionsButton() }
     }
 }
 
@@ -101,6 +111,11 @@ struct MessageView: View {
     @Environment(\.openWindow) private var openWindow
     @AppStorage("loadRemoteContent") private var loadRemoteAlways = false
     @State private var loadRemote = false
+    @State private var confirmingDelete = false
+    @State private var sendStatus: SendStatus?
+    @State private var showSafetyDetails = false
+    @State private var senderChoice: SenderChoice?
+    @State private var senderNote: String?
 
     private var sender: EmailAddress? { email.from?.first }
 
@@ -112,6 +127,8 @@ struct MessageView: View {
             }
 
             if expanded {
+                safetyBlock
+                sendStatusRow
                 if email.isDraft, let draft = store.editDraft(email, in: windowPlace) {
                     Button("Edit Draft") { openWindow(id: "compose", value: draft) }
                 }
@@ -126,14 +143,25 @@ struct MessageView: View {
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 14)
+        .task(id: email.id) { await watchSending() }
+        .modifier(SenderChoiceAlert(choice: $senderChoice, note: $senderNote, email: email, place: windowPlace))
+        .confirmationDialog(deleteQuestion, isPresented: $confirmingDelete, titleVisibility: .visible) {
+            Button(store.isInTrash(email, in: windowPlace) ? "Delete Forever" : "Move to Trash", role: .destructive) {
+                Task { await store.deleteMessage(email, in: windowPlace) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(store.isInTrash(email, in: windowPlace) ? "You can’t undo this." : "The rest of the conversation stays where it is.")
+        }
     }
 
     /// A message without PGP, its remote content hidden until asked for.
     @ViewBuilder
     private var plainMessage: some View {
-        let allowRemote = loadRemote || loadRemoteAlways
-        // Tracking pictures are taken out before anything else sees the message.
-        let content = email.html.map(Trackers.strip)
+        let allowRemote = loadRemote || store.loadsRemoteContent(in: windowPlace, own: loadRemoteAlways)
+        let shown = shownHTML(allowRemote: allowRemote)
+        let content = shown.content
+        let pictureOrigin = shown.pictureOrigin
         if let html = content?.html, !allowRemote, hasRemoteContent(html) {
             HStack {
                 Label("Remote content is hidden to protect your privacy.", systemImage: "eye.slash")
@@ -150,14 +178,25 @@ struct MessageView: View {
                 .foregroundStyle(.secondary)
                 .help("Wren removed pictures whose only job is to tell the sender when you open the message.")
         }
-        MessageBody(email: email, html: content?.html, allowRemote: allowRemote)
+        MessageBody(email: email, html: content?.html, allowRemote: allowRemote, imageOrigin: pictureOrigin)
         if !email.files.isEmpty { AttachmentList(files: email.files) }
+    }
+
+    /// The message's HTML as it's shown. Tracking pictures are taken out before anything else sees it; with Wren's
+    /// picture proxy, remote pictures then load through Wren, never straight from the sender (`pictureOrigin` is the
+    /// only place they may come from).
+    private func shownHTML(allowRemote: Bool) -> (content: (html: String, removed: Int)?, pictureOrigin: String?) {
+        guard let stripped = email.html.map(Trackers.strip) else { return (nil, nil) }
+        guard allowRemote, store.account(in: windowPlace)?.has(Feature.images) == true, let proxy = RemotePictures.prepare(email.images) else {
+            return (stripped, nil)
+        }
+        return ((RemotePictures.rewrite(stripped.html, images: proxy.images), stripped.removed), proxy.origin)
     }
 
     /// Who, when and to whom; click to fold or open the message.
     private var header: some View {
         HStack(alignment: .top, spacing: 12) {
-            Avatar(address: sender)
+            SenderAvatar(email: email)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline) {
                     Text(sender?.displayName ?? "Unknown Sender")
@@ -177,6 +216,12 @@ struct MessageView: View {
                     }
                     recipients("To", email.to)
                     recipients("Cc", email.cc)
+                    recipients("Bcc", email.bcc)
+                    recipients("Reply-To", email.replyTo)
+                    if let safety = store.safety(of: email, in: windowPlace) {
+                        SafetyHeaderLine(safety: safety, showDetails: $showSafetyDetails)
+                        if showSafetyDetails { SafetyDetails(safety: safety) }
+                    }
                 } else {
                     Text(email.preview ?? "").font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                 }
@@ -208,6 +253,18 @@ struct MessageView: View {
             Button("Reply All") { if let d = store.replyDraft(to: email, all: true, in: windowPlace) { openWindow(id: "compose", value: d) } }
             Button("Forward") { if let d = store.forwardDraft(of: email, in: windowPlace) { openWindow(id: "compose", value: d) } }
             Divider()
+            Button(email.isFlagged ? "Remove Star" : "Add Star") { Task { await store.toggleStar(of: email, in: windowPlace) } }
+            Button("Mark Unread from Here") { Task { await store.markUnread(email, in: windowPlace) } }
+            if windowPlace == nil { ThreadActionItems(store: store, ids: store.selectedThreads) }
+            Button(store.isInTrash(email, in: windowPlace) ? "Delete Forever" : "Delete This Message", role: .destructive) { confirmingDelete = true }
+            if store.canReport(email, in: windowPlace) {
+                Divider()
+                Button("Report Phishing") { senderChoice = .report }
+                if let address = sender?.email {
+                    Button("Block \(address)") { senderChoice = .block(address) }
+                }
+            }
+            Divider()
             Button("Raw Source") { if let key = store.sourceKey(of: email, in: windowPlace) { openWindow(id: "source", value: key) } }
                 .disabled(email.blobId == nil)
         } label: {
@@ -218,6 +275,97 @@ struct MessageView: View {
         .menuIndicator(.hidden)
         .fixedSize()
         .accessibilityLabel("Message actions")
+    }
+
+    /// The question before one message is deleted: in the Trash for good, elsewhere into the Trash.
+    private var deleteQuestion: String {
+        store.isInTrash(email, in: windowPlace) ? "Delete this message forever?" : "Move this message to the Trash?"
+    }
+
+    /// The safety banners, the private-link card, and what an action just did.
+    @ViewBuilder
+    private var safetyBlock: some View {
+        SafetyBanners(safety: store.safety(of: email, in: windowPlace), address: sender?.email ?? "", code: email.code)
+        if let link = email.privateLink, store.showsPrivateLink(email, in: windowPlace) {
+            PrivateLinkCard(email: email, link: link, choice: $senderChoice)
+        }
+        if let note = senderNote {
+            Label(note, systemImage: "checkmark.circle").font(.callout).foregroundStyle(.secondary)
+        }
+    }
+
+    /// Where sending went wrong, or is still going (Sending…, or held until its time with Cancel), for mail you sent.
+    @ViewBuilder
+    private var sendStatusRow: some View {
+        switch sendStatus {
+        case .failed(let reply):
+            HStack {
+                Label {
+                    (Text("Not delivered.").bold() + Text(" " + reply)).textSelection(.enabled)
+                } icon: {
+                    Image(systemName: "exclamationmark.octagon.fill").foregroundStyle(.red)
+                }
+                Spacer()
+                if store.canRetry(in: windowPlace) { Button("Retry") { retryDelivery() } }
+            }
+            .font(.callout)
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(.red.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+        case .sending:
+            Label("Sending…", systemImage: "clock")
+                .font(.callout)
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
+        case .scheduled(let submission):
+            scheduledRow(submission)
+        case nil:
+            EmptyView()
+        }
+    }
+
+    private func scheduledRow(_ submission: Submission) -> some View {
+        HStack {
+            let when = submission.sendAt?.formatted(date: .complete, time: .shortened) ?? "later"
+            Label("Scheduled to send \(when)", systemImage: "calendar.badge.clock")
+            Spacer()
+            Button("Cancel") { cancelSend(submission) }
+                .accessibilityLabel("Cancel scheduled send")
+        }
+        .font(.callout)
+        .padding(10)
+        .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    /// Try delivering again, then look at how it went.
+    private func retryDelivery() {
+        Task {
+            guard await store.retryDelivery(email, in: windowPlace) else { return }
+            await watchSending()
+        }
+    }
+
+    /// Stop a scheduled message; it goes back to Drafts.
+    private func cancelSend(_ submission: Submission) {
+        guard let place = windowPlace ?? store.threadPlace else { return }
+        Task {
+            do {
+                try await store.cancelScheduled(submission, login: place.login, account: place.account, edit: false)
+                sendStatus = nil
+            } catch {
+                store.alert = error.localizedDescription
+            }
+        }
+    }
+
+    /// Look up how sending went, and look again every 3 seconds while it is still going out.
+    private func watchSending() async {
+        while !Task.isCancelled {
+            sendStatus = await store.sendStatus(of: email, in: windowPlace)
+            guard sendStatus == .sending else { return }
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+        }
     }
 }
 
@@ -275,47 +423,99 @@ struct MessageBody: View {
     /// The HTML to show, trackers taken out (nil for a plain-text message).
     let html: String?
     let allowRemote: Bool
+    /// The picture proxy's server, when remote pictures come through it.
+    var imageOrigin: String? = nil
+
+    var body: some View {
+        if let html {
+            // Worked out here, once for the message, rather than each time its page reports a new height.
+            let marked = Quotes.mark(html)
+            HTMLMessageBody(email: email, html: marked.html, folds: marked.folds, designed: DarkMail.looksDesigned(html), allowRemote: allowRemote, imageOrigin: imageOrigin)
+        } else {
+            PlainMessageBody(email: email)
+        }
+    }
+}
+
+extension MailStore {
+    /// Opens a link from a message: in the browser without its tracking, or for an email address, a new message here.
+    func openMessageLink(_ url: URL) {
+        if url.scheme?.lowercased() == "mailto" {
+            openMailto(url)
+        } else {
+            NSWorkspace.shared.open(Trackers.clean(url))
+        }
+    }
+}
+
+/// A link whose text names another site: that site, and where the link really goes.
+private struct SuspectLink {
+    let shows: String
+    let url: URL
+}
+
+/// An HTML message in its locked-down page, with "•••" for its trimmed quotes and, in dark mode, a switch for its
+/// colours, as on the web.
+private struct HTMLMessageBody: View {
+    let email: Email
+    let html: String
+    let folds: Bool
+    let designed: Bool
+    let allowRemote: Bool
+    let imageOrigin: String?
     @Environment(MailStore.self) private var store
     @Environment(\.conversationPlace) private var windowPlace
     @Environment(\.find) private var find
+    @Environment(\.colorScheme) private var colorScheme
     @AppStorage(ReaderTextSize.key) private var textSize = 1.0
     @State private var height: CGFloat = 80
     /// Where Find's current match is, from the top of the message.
     @State private var matchY: CGFloat = 0
+    @State private var showQuotes = false
+    /// In dark mode, how you switched the message: to its white paper (true) or dark (false).
+    @State private var paperChoice: Bool?
+    @State private var suspect: SuspectLink?
+
+    private var dark: Bool { colorScheme == .dark }
+    /// Designed mail keeps its white paper; in dark mode other mail goes dark, unless switched.
+    private var paper: Bool { dark ? paperChoice ?? designed : designed }
+    private var look: MessageWebView.Look { paper ? .paper : dark ? .dark : .light }
 
     var body: some View {
-        Group {
-            if let html {
-                MessageWebView(
-                    html: html, allowRemote: allowRemote, inline: email.attachments ?? [],
-                    download: { [store, windowPlace] in try await store.download($0, in: windowPlace) }, openLink: open, height: $height,
-                    zoom: textSize, find: find?.query ?? "", findCurrent: find?.current,
-                    onFound: { [find] count, y in
-                        if let y { matchY = y }
-                        find?.report(count, y != nil)
-                    }
-                )
-                .frame(height: height)
-                // Mail with colors of its own sits on its own page.
-                .clipShape(RoundedRectangle(cornerRadius: MessageWebView.followsAppearance(html) ? 0 : 8))
-                .accessibilityLabel("Message")
-            } else {
-                Text(linked(email.text, marking: find))
-                    .font(.system(size: NSFont.systemFontSize * textSize))
-                    .textSelection(.enabled)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .environment(\.openURL, OpenURLAction { url in
-                        open(url)
-                        return .handled
-                    })
-                    .task(id: "\(find?.query ?? "") \(find?.current ?? -1)") {
-                        guard let find else { return }
-                        matchY = 0
-                        find.report(FindRequest.ranges(of: find.query, in: email.text).count, find.current != nil)
-                    }
+        VStack(alignment: .leading, spacing: 8) {
+            page
+            if folds || dark {
+                HStack(spacing: 10) {
+                    if folds { TrimmedToggle(shown: $showQuotes) }
+                    if dark { ColoursToggle(paper: paper) { paperChoice = !paper } }
+                }
             }
         }
-        // Find scrolls here: the current match (or, in plain text, the top of the message holding it).
+        .alert("Check this link", isPresented: Binding(get: { suspect != nil }, set: { if !$0 { suspect = nil } }), presenting: suspect) { link in
+            Button("Cancel", role: .cancel) {}
+            Button("Open Link") { open(link.url) }
+        } message: { link in
+            Text("This link says \(Text(verbatim: link.shows).bold()), but it goes somewhere else:\n\n\(Text(verbatim: link.url.absoluteString))")
+        }
+    }
+
+    private var page: some View {
+        MessageWebView(
+            html: html, allowRemote: allowRemote, imageOrigin: imageOrigin, inline: email.attachments ?? [],
+            download: { [store, windowPlace] in try await store.download($0, in: windowPlace) }, openLink: open, height: $height,
+            zoom: textSize, find: find?.query ?? "", findCurrent: find?.current,
+            onFound: { [find] count, y in
+                if let y { matchY = y }
+                find?.report(count, y != nil)
+            },
+            look: look, showQuotes: showQuotes,
+            checkLink: { shows, url in suspect = SuspectLink(shows: shows, url: url) }
+        )
+        .frame(height: height)
+        // Mail on its own white paper has rounded corners.
+        .clipShape(RoundedRectangle(cornerRadius: paper ? 8 : 0))
+        .accessibilityLabel("Message")
+        // Find scrolls here: the current match.
         .overlay(alignment: .topLeading) {
             if find?.current != nil {
                 Color.clear.frame(width: 1, height: 1).padding(.top, matchY).id(FindRequest.marker)
@@ -323,13 +523,48 @@ struct MessageBody: View {
         }
     }
 
-    /// Links open in the browser without their tracking; email addresses start a message here.
     private func open(_ url: URL) {
-        if url.scheme?.lowercased() == "mailto" {
-            store.openMailto(url)
-        } else {
-            NSWorkspace.shared.open(Trackers.clean(url))
+        store.openMessageLink(url)
+    }
+}
+
+/// A plain-text message, its quoted history folded behind "•••".
+private struct PlainMessageBody: View {
+    let email: Email
+    @Environment(MailStore.self) private var store
+    @Environment(\.find) private var find
+    @AppStorage(ReaderTextSize.key) private var textSize = 1.0
+    @State private var showQuotes = false
+
+    var body: some View {
+        let trimmed = Quotes.trimmed(email.text)
+        // Find looks through all of it, so the quotes show while it does.
+        let text = (showQuotes || find != nil) ? email.text : (trimmed ?? email.text)
+        VStack(alignment: .leading, spacing: 8) {
+            Text(linked(text, marking: find))
+                .font(.system(size: NSFont.systemFontSize * textSize))
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .environment(\.openURL, OpenURLAction { url in
+                    open(url)
+                    return .handled
+                })
+                .task(id: "\(find?.query ?? "") \(find?.current ?? -1)") {
+                    guard let find else { return }
+                    find.report(FindRequest.ranges(of: find.query, in: email.text).count, find.current != nil)
+                }
+            if trimmed != nil { TrimmedToggle(shown: $showQuotes) }
         }
+        // Find scrolls here: the top of the message holding the current match.
+        .overlay(alignment: .topLeading) {
+            if find?.current != nil {
+                Color.clear.frame(width: 1, height: 1).id(FindRequest.marker)
+            }
+        }
+    }
+
+    private func open(_ url: URL) {
+        store.openMessageLink(url)
     }
 
     private func linked(_ text: String, marking find: FindRequest?) -> AttributedString {
@@ -351,24 +586,78 @@ struct MessageBody: View {
     }
 }
 
-struct Avatar: View {
-    let address: EmailAddress?
-    private static let colors: [Color] = [.blue, .indigo, .purple, .pink, .red, .orange, .green, .teal, .cyan, .brown]
+/// "•••": shows or hides a message's trimmed content (its quoted history), as on the web.
+private struct TrimmedToggle: View {
+    @Binding var shown: Bool
 
     var body: some View {
-        let name = address?.displayName ?? "?"
-        let initials = name.split(separator: " ").prefix(2).compactMap(\.first).map(String.init).joined().uppercased()
-        // A stable color per address (hashValue changes between launches).
-        let index = (address?.email.lowercased().unicodeScalars.reduce(0) { $0 + Int($1.value) } ?? 0) % Self.colors.count
+        let words = shown ? "Hide trimmed content" : "Show trimmed content"
+        Button {
+            shown.toggle()
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 11, weight: .bold))
+                .frame(width: 28, height: 14)
+                .background(.quaternary, in: Capsule())
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.secondary)
+        .help(words)
+        .accessibilityLabel(words)
+    }
+}
+
+/// In dark mode: an HTML message shown dark, or with its original colours on white paper, as on the web.
+private struct ColoursToggle: View {
+    let paper: Bool
+    let flip: () -> Void
+
+    var body: some View {
+        Button(action: flip) {
+            Label(paper ? "Dark Background" : "Original Colours", systemImage: paper ? "moon" : "sun.max")
+                .font(.caption)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.secondary)
+        .help(paper ? "Show this message with a dark background" : "Show this message’s original colours")
+    }
+}
+
+struct Avatar: View {
+    let address: EmailAddress?
+    /// Their picture, when there is one to show instead of the initials.
+    var image: NSImage? = nil
+    var size: CGFloat = 40
+
+    var body: some View {
+        let key = address?.email ?? address?.displayName ?? "?"
+        let rgb = AvatarLook.color(for: key)
+        let fill = Color(red: Double((rgb >> 16) & 0xff) / 255, green: Double((rgb >> 8) & 0xff) / 255, blue: Double(rgb & 0xff) / 255)
         Circle()
-            .fill(Self.colors[index].gradient)
-            .frame(width: 36, height: 36)
-            .overlay {
-                Text(initials.isEmpty ? "?" : initials)
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(.white)
-            }
+            .fill(fill)
+            .frame(width: size, height: size)
+            .overlay { initials }
+            .overlay { picture }
+            .clipShape(Circle())
             .accessibilityHidden(true)
+    }
+
+    private var initials: some View {
+        Text(AvatarLook.initials(address?.displayName ?? "?"))
+            .font(.system(size: size * 0.4, weight: .semibold))
+            .foregroundStyle(.white)
+    }
+
+    @ViewBuilder
+    private var picture: some View {
+        if let image {
+            Image(nsImage: image)
+                .resizable()
+                .scaledToFill()
+                .frame(width: size, height: size)
+                .clipped()
+        }
     }
 }
 
@@ -380,8 +669,16 @@ struct AttachmentList: View {
     @Environment(\.conversationPlace) private var windowPlace
     @FocusState private var selected: BodyPart?
     @State private var preview: URL?
+    @State private var keyNote: String?
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            grid
+            if let keyNote { Label(keyNote, systemImage: "key").font(.callout).foregroundStyle(.secondary) }
+        }
+    }
+
+    private var grid: some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 200), spacing: 8, alignment: .leading)], alignment: .leading, spacing: 8) {
             ForEach(files, id: \.self) { file in
                 let name = file.name ?? "Attachment"
@@ -415,6 +712,7 @@ struct AttachmentList: View {
                     Button("Open") { Task { await store.openAttachment(file, in: windowPlace) } }
                     Button("Quick Look") { quickLook(file) }
                     Button("Save to Downloads") { Task { await store.saveAttachment(file, in: windowPlace) } }
+                    if store.canSaveKey(file, in: windowPlace) { Button("Save Key") { saveKey(file) } }
                 }
                 .accessibilityElement(children: .combine)
                 .accessibilityAddTraits(.isButton)
@@ -423,6 +721,17 @@ struct AttachmentList: View {
             }
         }
         .quickLookPreview($preview)
+    }
+
+    /// Save an attached public key, and say what came of it.
+    private func saveKey(_ file: BodyPart) {
+        Task {
+            do {
+                keyNote = try await store.saveAttachedKey(file, in: windowPlace)
+            } catch {
+                keyNote = error.localizedDescription
+            }
+        }
     }
 
     /// Space opens Quick Look and closes it again.

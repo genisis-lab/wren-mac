@@ -58,6 +58,8 @@ struct WrenApp: App {
         .defaultSize(width: 1080, height: 700)
         .commandsRemoved()
         .handlesExternalEvents(matching: [])
+
+        PageWindows(store: store)
     }
 }
 
@@ -173,6 +175,11 @@ struct MailCommands: Commands {
             Button("Open in New Window") { if let id = selection.first { store.openInWindow(id) } }
                 .keyboardShortcut("o")
                 .disabled(selection.count != 1)
+            Divider()
+            Button("Import Mail…") { store.beginImport() }
+                .disabled(!signedIn)
+            Button("Export All Mail…") { store.beginExportAll() }
+                .disabled(!signedIn)
         }
         CommandGroup(after: .appSettings) {
             if store.logins.contains(where: { $0.adminRole != nil }) {
@@ -180,13 +187,35 @@ struct MailCommands: Commands {
                     .keyboardShortcut("a", modifiers: [.command, .option])
             }
         }
+        // The web's other pages, each a window of its own.
+        CommandGroup(before: .windowList) { PageWindowItems(store: store) }
         CommandGroup(replacing: .printItem) { PrintCommand(store: store) }
+        CommandGroup(after: .help) {
+            Button("Keyboard Shortcuts…") {
+                store.showingShortcuts = true
+                openWindow(id: "main")
+                NSApp.activate()
+            }
+            .disabled(!signedIn)
+        }
+        // There's no Format menu, so Insert Picture… goes under Edit.
+        CommandGroup(after: .pasteboard) {
+            Divider()
+            InsertPictureCommand()
+        }
         CommandGroup(after: .toolbar) { ReaderTextSize() }
         CommandMenu("Mailbox") {
             Button("Get New Mail") { Task { await store.refresh() } }
                 .keyboardShortcut("n", modifiers: [.command, .shift])
                 .disabled(!signedIn)
             Divider()
+            // Which loaded rows to select, as the web's Select menu.
+            Menu("Select") {
+                ForEach(RowChoice.allCases, id: \.self) { choice in
+                    Button(choice.title) { store.select(choice) }
+                }
+            }
+            .disabled(!signedIn || store.conversations.isEmpty)
             Button(store.unreadOnly ? "Show All Messages" : "Show Unread Only") { Task { await store.toggleUnreadOnly() } }
                 .keyboardShortcut("l")
                 .disabled(!signedIn)
@@ -199,8 +228,11 @@ struct MailCommands: Commands {
                 else if let ref = store.inboxes.first { store.labelEditor = LabelEdit(login: ref.login, account: ref.account) }
             }
             .disabled(!signedIn)
+            Button("Export Mailbox…") { store.beginExport() }
+                .disabled(!signedIn || !store.canExport(store.selectedMailbox))
             Divider()
-            Button("Scheduled Messages…") { store.showingScheduled = true }
+            // The Scheduled view, where its rows can be stopped or opened to change.
+            Button("Scheduled Messages") { store.showScheduled() }
                 .disabled(!signedIn)
         }
         CommandMenu("Message") {
@@ -219,36 +251,35 @@ struct MailCommands: Commands {
             Divider()
             Button("Archive") { act { await $0.archive($1) } }
                 .keyboardShortcut("a", modifiers: [.command, .control])
-                .disabled(selection.isEmpty || ["archive", "drafts", "sent"].contains(store.currentRole ?? ""))
+                .disabled(selection.isEmpty || ["archive", "drafts", "sent", "scheduled"].contains(store.currentRole ?? ""))
             Button("Move to Inbox") { act { await $0.moveToInbox($1) } }
-                .disabled(selection.isEmpty || !store.canMoveToInbox)
+                .disabled(selection.isEmpty || !store.offersMoveToInbox)
             Menu("Move to") {
                 ForEach(store.moveTargets, id: \.self) { target in
                     Button(MailStore.folderName(target)) { act { await $0.move($1, toFolder: target) } }
                 }
             }
             .disabled(selection.isEmpty || store.moveTargets.isEmpty)
-            Button(store.currentRole == "trash" ? "Delete Forever…" : "Move to Trash") { act { await $0.trash($1) } }
+            Button(store.deletesForever ? "Delete Forever…" : "Move to Trash") { act { await $0.trash($1) } }
                 .keyboardShortcut(.delete, modifiers: .command)
-                .disabled(selection.isEmpty)
+                .disabled(selection.isEmpty || store.selectedView == .scheduled)
             Button(store.currentRole == "junk" ? "Not Junk" : "Move to Junk") { act { await $0.junk($1) } }
                 .keyboardShortcut("j", modifiers: [.command, .shift])
-                .disabled(selection.isEmpty || ["drafts", "sent"].contains(store.currentRole ?? ""))
+                .disabled(selection.isEmpty || ["drafts", "sent", "scheduled"].contains(store.currentRole ?? ""))
             Divider()
             Button("Mark as Read") { act { await $0.setRead($1, true) } }
                 .disabled(selection.isEmpty)
             Button("Mark as Unread") { act { await $0.setRead($1, false) } }
                 .keyboardShortcut("u", modifiers: [.command, .shift])
                 .disabled(selection.isEmpty)
-            Button(store.selectionIsFlagged ? "Unflag" : "Flag") { act { await $0.toggleFlag($1) } }
+            Button(store.selectionIsStarred ? "Remove Star" : "Add Star") { act { await $0.toggleStar($1) } }
                 .keyboardShortcut("l", modifiers: [.command, .shift])
                 .disabled(selection.isEmpty)
-            Menu("Snooze") {
-                ForEach(SnoozeTime.choices(), id: \.title) { choice in
-                    Button(choice.title) { act { await $0.snooze($1, until: choice.date) } }
-                }
-            }
-            .disabled(selection.isEmpty || !store.canSnooze)
+            Button(store.selectionIsImportant ? "Mark as Not Important" : "Mark as Important") { act { await $0.toggleImportant($1) } }
+                .disabled(selection.isEmpty)
+            Menu("Snooze") { SnoozeChoices(store: store, ids: selection) }
+            .disabled(selection.isEmpty || !store.canSnooze(selection))
+            ThreadActionItems(store: store, ids: selection)
         }
     }
 }

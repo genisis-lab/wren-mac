@@ -56,7 +56,7 @@ struct SignatureSettings: View {
         return Section {
             TextField("Your name", text: $name, prompt: Text(mailbox?.email ?? ""))
             if identities.count > 1 {
-                Picker("New messages from", selection: Binding(
+                Picker("Default From", selection: Binding(
                     get: { Self.tag(prefs.defaultFrom, mailbox: mailbox, among: identities) },
                     set: { prefs.defaultFrom = $0 }
                 )) {

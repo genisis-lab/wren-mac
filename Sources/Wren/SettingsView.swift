@@ -5,6 +5,7 @@ import WrenKit
 struct SettingsView: View {
     /// Opens on the tab last used, as Mac apps do (and lets the screenshot run pick one).
     @AppStorage("settingsTab") private var tab = "general"
+    @Environment(MailStore.self) private var store
 
     var body: some View {
         TabView(selection: $tab) {
@@ -17,6 +18,19 @@ struct SettingsView: View {
             SignatureSettings()
                 .tabItem { Label("Signatures", systemImage: "signature") }
                 .tag("signatures")
+            SavedRepliesSettings()
+                .tabItem { Label("Saved Replies", systemImage: "doc.text") }
+                .tag("replies")
+            if !store.filterLogins.isEmpty {
+                FiltersSettings()
+                    .tabItem { Label("Filters", systemImage: "line.3.horizontal.decrease.circle") }
+                    .tag("filters")
+            }
+            if !store.aliasLogins.isEmpty {
+                AliasesSettings()
+                    .tabItem { Label("Aliases", systemImage: "at") }
+                    .tag("aliases")
+            }
             OutOfOfficeSettings()
                 .tabItem { Label("Out of Office", systemImage: "airplane") }
                 .tag("vacation")
@@ -27,17 +41,18 @@ struct SettingsView: View {
                 .tabItem { Label("Encryption", systemImage: "lock") }
                 .tag("encryption")
         }
-        .frame(width: 460)
+        // Wide enough for every tab's button, so none hides behind the toolbar's ».
+        .frame(width: 660)
     }
 }
 
 struct GeneralSettings: View {
     @Environment(MailStore.self) private var store
     @State private var current = GeneralSettings.defaultApp
-    @AppStorage("undoSendSeconds") private var undoSendSeconds = 10
     @AppStorage("warnBeforeSending") private var warnBeforeSending = true
     @AppStorage("notifyNewMail") private var notifyNewMail = true
     @AppStorage("notificationSound") private var notificationSound = true
+    @AppStorage("keyboardShortcuts") private var keyboardShortcuts = true
     /// The sign-in new messages are from while All Inboxes is shown ("" for the first).
     @AppStorage("defaultLogin") private var defaultLogin = ""
     private let updates = Updates.shared
@@ -65,16 +80,10 @@ struct GeneralSettings: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
             Section("Writing") {
-                Picker("Undo Send", selection: $undoSendSeconds) {
-                    Text("Off").tag(0)
-                    ForEach([5, 10, 20, 30], id: \.self) { Text("\($0) seconds").tag($0) }
-                }
-                Text("After you click Send, the message waits this long, so Edit → Undo Send (⌘Z) can stop it.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                UndoSendPicker()
                 Toggle("Ask before sending without a subject, or without an attachment you mention", isOn: $warnBeforeSending)
                 if store.logins.count > 1 {
-                    Picker("New messages from", selection: Binding(
+                    Picker("Default Account for New Messages", selection: Binding(
                         get: { store.login(defaultLogin)?.id ?? store.logins.first?.id ?? "" },
                         set: { defaultLogin = $0 }
                     )) {
@@ -85,6 +94,7 @@ struct GeneralSettings: View {
                         .foregroundStyle(.secondary)
                 }
             }
+            SyncedSwitches()
             Section("Notifications") {
                 Toggle("Show a notification when new mail arrives", isOn: $notifyNewMail)
                 Toggle("Play a sound", isOn: $notificationSound)
@@ -111,6 +121,12 @@ struct GeneralSettings: View {
                 Button("Check for Updates…") { updates.check() }
                     .disabled(!updates.canCheck)
             }
+            Section("Keyboard") {
+                Toggle("Keyboard shortcuts", isOn: $keyboardShortcuts)
+                Text("One-key shortcuts in the main window, such as j and k, e to archive and c to write. Press ? for the list.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
         }
         .formStyle(.grouped)
         .fixedSize(horizontal: false, vertical: true)
@@ -127,6 +143,10 @@ struct GeneralSettings: View {
 
 /// Each Wren sign-in, with its storage and shared mailboxes; add another or remove one.
 struct AccountSettings: View {
+    private func openWeb(_ login: Login, _ tab: String) {
+        if let url = ServerAddress.settingsURL(server: login.client.server, tab: tab) { NSWorkspace.shared.open(url) }
+    }
+
     @Environment(MailStore.self) private var store
     @Environment(\.openWindow) private var openWindow
     @State private var adding = false
@@ -165,6 +185,14 @@ struct AccountSettings: View {
                             }
                         }
                     }
+                    LabeledContent("On the Web") {
+                        Menu("Security & Forwarding…") {
+                            Button("Password, 2-Step Sign-In, Passkeys and Sessions…") { openWeb(login, "security") }
+                            Button("Forwarding and Account Deletion…") { openWeb(login, "accounts") }
+                        }
+                        .help("These stay on the web: your password, 2-step sign-in, passkeys, sessions, mail apps, forwarding and deleting your account")
+                    }
+                    if let to = login.preferences?.forwardingTo, !to.isEmpty { ForwardingLine(address: to) }
                     Button("Remove Account…", role: .destructive) { removing = login }
                 }
             }
@@ -212,8 +240,9 @@ struct OutOfOfficeSettings: View {
             } else {
                 Toggle("Send an automatic reply", isOn: $reply.isEnabled)
                 Section {
-                    dateRow("Starting", \.fromDate)
-                    dateRow("Ending", \.toDate)
+                    if login?.personal?.has(Feature.vacationContactsOnly) == true { ContactsOnlyToggle(reply: $reply) }
+                    dateRow("First Day", \.fromDate)
+                    dateRow("Last Day", \.toDate, endOfDay: true)
                     TextField("Subject", text: Binding(get: { reply.subject ?? "" }, set: { reply.subject = $0 }), prompt: Text("Out of office"))
                     TextEditor(text: Binding(get: { reply.textBody ?? "" }, set: { reply.textBody = $0 }))
                         .font(.body)
@@ -239,13 +268,15 @@ struct OutOfOfficeSettings: View {
     }
 
     /// A date that's optional: off means "from now" or "until I turn it off".
-    private func dateRow(_ title: String, _ key: WritableKeyPath<VacationResponse, Date?>) -> some View {
-        HStack {
-            Toggle(title, isOn: Binding(get: { reply[keyPath: key] != nil }, set: { reply[keyPath: key] = $0 ? Calendar.current.startOfDay(for: .now) : nil }))
+    private func dateRow(_ title: String, _ key: WritableKeyPath<VacationResponse, Date?>, endOfDay: Bool = false) -> some View {
+        // Whole days, as on the web: the first day starts at 00:00, the last day runs to 23:59:59.
+        let day: (Date) -> Date = { endOfDay ? VacationResponse.endOfDay($0) : Calendar.current.startOfDay(for: $0) }
+        return HStack {
+            Toggle(title, isOn: Binding(get: { reply[keyPath: key] != nil }, set: { reply[keyPath: key] = $0 ? day(.now) : nil }))
                 .toggleStyle(.checkbox)
             Spacer()
             if let date = reply[keyPath: key] {
-                DatePicker(title, selection: Binding(get: { date }, set: { reply[keyPath: key] = $0 }), displayedComponents: [.date, .hourAndMinute])
+                DatePicker(title, selection: Binding(get: { date }, set: { reply[keyPath: key] = day($0) }), displayedComponents: [.date])
                     .labelsHidden()
             }
         }
@@ -284,7 +315,6 @@ struct OutOfOfficeSettings: View {
 }
 
 struct ViewingSettings: View {
-    @AppStorage("loadRemoteContent") private var loadRemoteContent = false
     @AppStorage(ReaderTextSize.key) private var textSize = 1.0
 
     var body: some View {
@@ -300,7 +330,7 @@ struct ViewingSettings: View {
             Text("Also View → Bigger (⌘+) and Smaller (⌘−).")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            Toggle("Load remote content in messages", isOn: $loadRemoteContent)
+            RemoteContentToggle()
             Text("Remote images and fonts can tell a sender when you opened their message and roughly where you are. When this is off, each message has a button to load them. Pictures that only track you are never loaded.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -360,13 +390,14 @@ struct EncryptionSettings: View {
                         Text("This server doesn’t offer PGP keys to mail apps.").foregroundStyle(.secondary)
                     }
                 }
+                if login.personal?.has(Feature.pgpKeys) == true { PgpKeySections(login: login, key: keys[login.id]) { keys[login.id] = $0 } }
             }
             if let problem {
                 Label(problem, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red)
             }
         }
         .formStyle(.grouped)
-        .fixedSize(horizontal: false, vertical: true)
+        .frame(minHeight: 480)
         .task(id: store.logins.map(\.id)) {
             for login in store.logins { keys[login.id] = await PGP.shared.key(login) }
         }

@@ -94,6 +94,15 @@ const api = {
     return describe(key);
   },
 
+  /** A new key for one person, protected by the passphrase: the armored private and public keys, as the web makes them. */
+  async generateKey(name, email, passphrase) {
+    if (!passphrase) throw new Error('Choose a passphrase');
+    const { privateKey, publicKey } = await openpgp.generateKey({
+      type: 'ecc', curve: 'curve25519Legacy', userIDs: [{ name, email }], passphrase, format: 'armored',
+    });
+    return { privateKey, publicKey };
+  },
+
   lock(login) {
     if (login) {
       unlocked.delete(login);

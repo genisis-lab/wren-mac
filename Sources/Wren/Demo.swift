@@ -7,6 +7,7 @@ import WrenKit
 /// signs in to a test server, walks through the app's screens and saves each window as a PNG.
 struct Demo: ViewModifier {
     @Environment(\.openSettings) private var openSettings
+    @Environment(\.openWindow) private var openWindow
     private let env = ProcessInfo.processInfo.environment
     private var store: MailStore { .shared }
     @MainActor private static var started = false
@@ -55,6 +56,8 @@ struct Demo: ViewModifier {
     }
 
     private func select(_ match: (Conversation) -> Bool) async {
+        // Just after a mailbox changes the list still holds the last one's conversations, so wait for this one.
+        await until { store.conversations.contains(where: match) }
         guard let c = store.conversations.first(where: match) else { return log("no such conversation") }
         store.selectedThreads = [c.id]
         await until { store.thread.first?.threadId == c.id }
@@ -149,6 +152,9 @@ struct Demo: ViewModifier {
         await shoot("16-shortcut-sent", in: dir)
         log("unread in the Inboxes: \(store.unreadInInboxes)")
         await newFeatures(dir)
+        await webParity(dir)
+        await newerWren(dir)
+        await pages(dir)
         await richMail(dir)
 
         // A second sign-in: All Inboxes, and its own mailboxes in the sidebar.
@@ -160,7 +166,7 @@ struct Demo: ViewModifier {
             await shoot("10-all-inboxes", in: dir)
         }
 
-        for tab in ["general", "account", "signatures", "vacation", "viewing", "encryption"] {
+        for tab in ["general", "account", "signatures", "vacation", "viewing", "encryption", "replies", "filters", "aliases"] {
             UserDefaults.standard.set(tab, forKey: "settingsTab")
             openSettings()
             await wait(2)
@@ -202,6 +208,157 @@ struct Demo: ViewModifier {
         store.labelEditor = nil
         await wait(1)
         log("queued changes: \(store.queued.count)")
+    }
+
+    /// Back to the Inbox with its list settled.
+    private func backToInbox(_ inbox: MailboxRef) async {
+        store.search = ""
+        store.searchScope = .mailbox
+        store.selectedMailbox = inbox
+        await until { store.currentRole == "inbox" && !store.conversations.isEmpty }
+        await wait(2)
+    }
+
+    /// The features built to match the web app: the list's flags and labels, the sidebar's views, quoted text folded,
+    /// HTML mail in dark mode, a misleading link, search words, Select All, the two sheets, and the formatting toolbar.
+    /// What a newer Wren adds (skipped on one without it): the Inbox's tabs with a one-time code and a follow-up
+    /// nudge, mail that fakes your own domain, spam with its reasons and Trash's notice, and a private link.
+    private func newerWren(_ dir: URL) async {
+        guard let inbox = store.inboxes.first, let login = store.login(inbox.login), login.personal?.has(Feature.categories) == true
+        else { return log("no newer Wren: its extension lists no features") }
+        await store.saveInboxTabs(true)
+        await backToInbox(inbox)
+        await shoot("tabs-primary", in: dir)
+        await store.selectInboxTab(.updates)
+        await wait(3)
+        await shoot("tabs-updates", in: dir)
+        await store.selectInboxTab(.primary)
+        await wait(2)
+
+        await select { $0.email.subject?.contains("password expires") == true }
+        await shoot("safety-spoofed", in: dir)
+        if let spam = login.ref(role: "junk", in: inbox.account) {
+            store.selectedMailbox = spam
+            await until { store.currentRole == "junk" && !store.conversations.isEmpty }
+            await select { $0.email.subject?.contains("cruise") == true }
+            await shoot("safety-spam", in: dir)
+        }
+        if let sent = login.ref(role: "sent", in: inbox.account) {
+            store.selectedMailbox = sent
+            await until { store.currentRole == "sent" && !store.conversations.isEmpty }
+            await select { $0.email.subject?.contains("Salary") == true }
+            await shoot("private-link", in: dir)
+        }
+        await store.saveInboxTabs(false)
+        await backToInbox(inbox)
+    }
+
+    /// Wren's other pages as windows (each closed after its shot), a package's card above its conversation, and a
+    /// saved search from the sidebar.
+    private func pages(_ dir: URL) async {
+        guard let inbox = store.inboxes.first, let login = store.login(inbox.login), login.personal?.has(Feature.contacts) == true
+        else { return log("no pages: the server lists no contacts feature") }
+        for id in ["contacts", "calendar", "packages", "subscriptions"] {
+            let before = Set(NSApp.windows.filter(\.isVisible).map(\.windowNumber))
+            openWindow(id: id)
+            await until { NSApp.windows.contains { $0.isVisible && !before.contains($0.windowNumber) } }
+            await wait(3)
+            await shoot("page-\(id)", in: dir)
+            NSApp.windows.filter { $0.isVisible && !before.contains($0.windowNumber) }.forEach { $0.close() }
+            await wait(1)
+        }
+        await backToInbox(inbox)
+        await select { $0.email.subject?.contains("has shipped") == true }
+        await shoot("package-card", in: dir)
+        await SavedSearches.shared.loadIfNeeded(store)
+        if let search = SavedSearches.shared.searches.first {
+            SavedSearches.shared.run(search, in: store)
+            await until { !store.isLoading }
+            await wait(2.5)
+            await shoot("saved-search", in: dir)
+            store.search = ""
+            await wait(1)
+        }
+        await backToInbox(inbox)
+    }
+
+    private func webParity(_ dir: URL) async {
+        guard let inbox = store.inboxes.first else { return }
+        await backToInbox(inbox)
+        await shoot("list-flags-labels", in: dir)
+
+        // A row selected: in dark mode the unread band must not hide the selection.
+        await select { $0.email.subject?.contains("Lunch") == true }
+        await shoot("list-selected-unread", in: dir)
+
+        // The sidebar's views, one each.
+        for view in MailView.allCases {
+            store.select(view: view)
+            await wait(3)
+            await shoot("views-\(view.rawValue)", in: dir)
+        }
+        await backToInbox(inbox)
+
+        // A reply that quotes the earlier message, folded: the "•••" button shows.
+        await select { $0.email.subject?.contains("Budget") == true }
+        await shoot("quotes-folded", in: dir)
+
+        // HTML with its own white background and fixed width (shot as it comes), and plain HTML with dark text (made dark).
+        await select { $0.email.subject?.contains("spring catalogue") == true }
+        await shoot("dark-newsletter", in: dir)
+        await select { $0.email.subject?.contains("Analytical") == true }
+        await shoot("dark-html-reply", in: dir)
+
+        // A link whose text names another site than its address.
+        await select { $0.email.subject?.contains("Confirm your statement") == true }
+        await shoot("link-mismatch", in: dir)
+
+        // A conversation with several people.
+        await select { $0.email.subject?.contains("Offsite") == true }
+        await shoot("thread-several-people", in: dir)
+
+        // Search words.
+        store.search = "from:ada has:attachment"
+        await until { !store.isLoading }
+        await wait(2.5)
+        await shoot("search-operators", in: dir)
+        store.search = ""
+        await wait(1)
+
+        // Select All: the bar above the list.
+        await backToInbox(inbox)
+        store.selectAll()
+        await wait(1.5)
+        await shoot("select-all", in: dir)
+        store.clearSelection()
+        await wait(1)
+
+        // The sheets.
+        store.showingShortcuts = true
+        await wait(2)
+        await shoot("keyboard-shortcuts", in: dir)
+        store.showingShortcuts = false
+        await wait(1)
+        if let c = store.conversations.first {
+            store.pickingSnooze = [c.id]
+            await wait(2)
+            await shoot("snooze-pick-date", in: dir)
+            store.pickingSnooze = nil
+            await wait(1)
+        }
+
+        // A new message with the formatting toolbar, and its draft saved after a pause.
+        if var draft = store.newDraft() {
+            draft.setHTML("<div>Notes for the <b>planning review</b>.</div>")
+            store.openWindow?(id: "compose", value: draft)
+            await wait(2)
+            await shoot("compose-formatting", in: dir)
+            await wait(6)
+            await shoot("compose-draft-saved", in: dir)
+            NSApp.windows.filter { $0.isVisible && $0.title == "New Message" }.forEach { $0.close() }
+            await wait(1)
+        }
+        // Skipped: the Search Options popover (its state is private to the view) and the "Check this link" alert (needs a click).
     }
 
     private func window(titled title: String) async -> NSWindow? {

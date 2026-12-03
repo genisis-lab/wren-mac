@@ -7,16 +7,41 @@ public struct Draft: Codable, Hashable, Sendable, Identifiable {
         public var name: String
         public var type: String
         public var size: Int
+        /// A picture in the text has a Content-ID, which the text shows it by (`<img src="cid:…">`).
+        public var cid: String?
 
-        public init(blobId: String, name: String, type: String, size: Int) {
+        public init(blobId: String, name: String, type: String, size: Int, cid: String? = nil) {
             self.blobId = blobId
             self.name = name
             self.type = type
             self.size = size
+            self.cid = cid
         }
 
         static func list(_ parts: [BodyPart]?) -> [File] {
             (parts ?? []).compactMap { p in p.blobId.map { File(blobId: $0, name: p.name ?? "attachment", type: p.type, size: p.size) } }
+        }
+
+        /// A message's parts as a draft keeps them: the pictures its HTML shows stay in the text (by Content-ID), and
+        /// the rest are files, as the reader lists them.
+        static func split(_ email: Email) -> (pictures: [File]?, files: [File]) {
+            let files = email.files
+            let pictures = (email.attachments ?? []).filter { !files.contains($0) }.compactMap { p in
+                p.blobId.map { File(blobId: $0, name: p.name ?? "picture", type: p.type, size: p.size, cid: p.cid) }
+            }
+            return (pictures.isEmpty ? nil : pictures, list(files))
+        }
+
+        /// A new picture's Content-ID: unique, and plain enough for any mail app (as the web app makes them).
+        public static func newPictureID() -> String {
+            "img-" + UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(16).lowercased() + "@inline"
+        }
+
+        /// The file as a part of the message: attached, or (with a Content-ID) shown in the text.
+        var part: JSON {
+            var p: [String: JSON] = ["blobId": .string(blobId), "name": .string(name), "type": .string(type), "disposition": cid == nil ? "attachment" : "inline"]
+            if let cid { p["cid"] = .string(cid) }
+            return .object(p)
         }
     }
 
@@ -34,6 +59,9 @@ public struct Draft: Codable, Hashable, Sendable, Identifiable {
     /// The message with formatting, when it has any (set it with `setHTML`, which keeps `body` in step).
     public var html: String?
     public var files: [File] = []
+    /// Pictures in the text, sent with it as inline parts (multipart/related). Optional so drafts kept by older
+    /// versions still open.
+    public var pictures: [File]?
     /// Send as a private link that stops working after 1, 7 or 30 days (Wren's extension).
     public var privateLinkDays: Int?
     /// Encrypt or sign with PGP when sent. Optional so drafts kept by older versions still open.
@@ -59,6 +87,20 @@ public struct Draft: Codable, Hashable, Sendable, Identifiable {
         body = plainText(fromHTML: html)
     }
 
+    /// The pictures still in the text: one taken out isn't sent (while writing, Undo can still bring it back).
+    public var picturesInText: [File] {
+        guard let html else { return [] }
+        var seen = Set<String>()
+        return (pictures ?? []).filter { file in file.cid.map { html.contains("cid:\($0)") && seen.insert($0).inserted } ?? false }
+    }
+
+    /// PGP mail goes as plain text, without the HTML that shows its pictures, so the pictures in the text are
+    /// attached instead (as the web app sends them).
+    public mutating func attachPictures() {
+        files += picturesInText.map { File(blobId: $0.blobId, name: $0.name, type: $0.type, size: $0.size) }
+        pictures = nil
+    }
+
     /// The Email/set create object for this draft. Addresses that don't parse yet are left out rather than
     /// losing the draft (sending checks `recipients` first).
     public func emailObject(from identity: Identity, draftsMailbox: String) throws -> JSON {
@@ -72,12 +114,24 @@ public struct Draft: Codable, Hashable, Sendable, Identifiable {
             "subject": .string(subject),
             "textBody": [["partId": "body", "type": "text/plain"]],
             "bodyValues": ["body": ["value": .string(body)]],
-            "attachments": .array(files.map { ["blobId": .string($0.blobId), "name": .string($0.name), "type": .string($0.type), "disposition": "attachment"] }),
+            "attachments": .array(files.map(\.part)),
         ]
         // Text and HTML both, so the server sends multipart/alternative; plain text alone without formatting.
         if let html {
             o["htmlBody"] = [["partId": "html", "type": "text/html"]]
             o["bodyValues"] = ["body": ["value": .string(body)], "html": ["value": .string(html)]]
+            // Pictures in the text go with the HTML in multipart/related, each found by its Content-ID. The whole
+            // structure is spelled out then, in place of textBody, htmlBody and attachments.
+            let shown = picturesInText
+            if !shown.isEmpty {
+                let text: JSON = ["partId": "body", "type": "text/plain"]
+                let rich: JSON = ["partId": "html", "type": "text/html"]
+                let related: JSON = ["type": "multipart/related", "subParts": .array([rich] + shown.map(\.part))]
+                let alternative: JSON = ["type": "multipart/alternative", "subParts": .array([text, related])]
+                let mixed: JSON = ["type": "multipart/mixed", "subParts": .array([alternative] + files.map(\.part))]
+                o["bodyStructure"] = files.isEmpty ? alternative : mixed
+                for key in ["textBody", "htmlBody", "attachments"] { o.removeValue(forKey: key) }
+            }
         }
         if let inReplyTo { o["inReplyTo"] = .array(inReplyTo.map(JSON.string)) }
         if let references { o["references"] = .array(references.map(JSON.string)) }
@@ -123,9 +177,9 @@ public struct Draft: Codable, Hashable, Sendable, Identifiable {
 
     /// A reply to `email`, or a reply to everyone on it, from the identity it was sent to. `signature`: whether
     /// replies get one (Wren's "Insert signature in replies and forwards").
-    public static func reply(to email: Email, all: Bool, account: String, identities: [Identity], signature: Bool = true) -> Draft {
+    public static func reply(to email: Email, all: Bool, account: String, identities: [Identity], signature: Bool = true, defaultFrom: String? = nil) -> Draft {
         let mine = Set(identities.map { $0.email.lowercased() })
-        let identity = Identity.best(for: email, among: identities)
+        let identity = Identity.best(for: email, among: identities, defaultFrom: defaultFrom)
         var d = Draft(accountId: account, identityId: identity?.id)
         let fromMe = email.from?.contains { mine.contains($0.email.lowercased()) } ?? false
         // Replying to your own message goes to the people you sent it to.
@@ -146,23 +200,22 @@ public struct Draft: Codable, Hashable, Sendable, Identifiable {
         let sigIdentity = signature ? identity : nil
         d.body = signatureBlock(sigIdentity) + "\n\n\(when)\(who) wrote:\n\n" + quote(email.text)
         d.html = signatureHTML(sigIdentity) + quoted(email, intro: "\(when)\(who) wrote:")
+        // The quote keeps its pictures (Wren copies them into the draft, as it does a forward's files).
+        d.pictures = File.split(email).pictures
         return d
     }
 
-    public static func forward(_ email: Email, account: String, identities: [Identity], signature: Bool = true) -> Draft {
-        let identity = Identity.best(for: email, among: identities)
+    public static func forward(_ email: Email, account: String, identities: [Identity], signature: Bool = true, defaultFrom: String? = nil) -> Draft {
+        let identity = Identity.best(for: email, among: identities, defaultFrom: defaultFrom)
         var d = Draft(accountId: account, identityId: identity?.id)
         d.subject = prefixed("Fwd:", email.subject)
-        var header = ["Begin forwarded message:", ""]
-        if let from = email.from, !from.isEmpty { header.append("From: " + from.map(\.formatted).joined(separator: ", ")) }
-        header.append("Subject: " + (email.subject ?? ""))
-        if let date = email.receivedAt { header.append("Date: " + date.formatted(date: .long, time: .shortened)) }
-        if let to = email.to, !to.isEmpty { header.append("To: " + to.map(\.formatted).joined(separator: ", ")) }
+        let header = forwardHeader(email)
         let sigIdentity = signature ? identity : nil
         d.body = signatureBlock(sigIdentity) + "\n\n" + header.joined(separator: "\n") + "\n\n" + email.text
-        d.html = signatureHTML(sigIdentity) + html(fromText: "\n\n" + header.joined(separator: "\n")) + quoted(email, intro: nil)
+        d.html = signatureHTML(sigIdentity) + "<br><br>" + forwardedHTML(email, header: header)
         // Wren copies another message's attachments into the draft, so they're sent along without downloading them.
-        d.files = File.list(email.attachments)
+        // Pictures the message shows stay in its text.
+        (d.pictures, d.files) = File.split(email)
         return d
     }
 
@@ -175,14 +228,14 @@ public struct Draft: Codable, Hashable, Sendable, Identifiable {
         d.subject = email.subject ?? ""
         d.body = email.text
         d.html = email.html
-        d.files = File.list(email.attachments)
+        (d.pictures, d.files) = File.split(email)
         d.replaces = email.id
         return d
     }
 
     private static func signatureBlock(_ identity: Identity?) -> String {
         guard let sig = identity?.textSignature?.trimmingCharacters(in: .whitespacesAndNewlines), !sig.isEmpty else { return "" }
-        return "\n\n" + sig
+        return "\n\n-- \n" + sig
     }
 
     /// The signature for the editor, below where you type: Wren's HTML one (links and formatting kept), or the plain
@@ -193,7 +246,13 @@ public struct Draft: Codable, Hashable, Sendable, Identifiable {
     }
 
     /// What goes inside the signature element ("" for none), tracking pictures taken out as from any mail.
+    /// It starts with the "-- " line that sets a signature apart, as on the web.
     public static func signatureInner(_ identity: Identity?) -> String {
+        let content = signatureContent(identity)
+        return content.isEmpty ? "" : "-- <br>" + content
+    }
+
+    private static func signatureContent(_ identity: Identity?) -> String {
         if let rich = identity?.htmlSignature?.trimmingCharacters(in: .whitespacesAndNewlines), !rich.isEmpty, !plainText(fromHTML: rich).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || rich.contains("<img") {
             return Trackers.strip(rich).html
         }
@@ -203,26 +262,31 @@ public struct Draft: Codable, Hashable, Sendable, Identifiable {
 
     /// What you wrote yourself: the message without the quote it answers or forwards, and without the signature.
     public var ownText: String {
-        if let html {
-            var mine = html
-            for marker in ["<div class=\"wren-quote\"", "<div class=\"wren-signature\""] {
-                if let r = mine.range(of: marker) { mine = String(mine[..<r.lowerBound]) }
-            }
-            return plainText(fromHTML: mine)
-        }
-        // Plain text: up to the quote's "wrote:" line or "Begin forwarded message:", leaving out quoted lines.
+        if let mine = ownHTML { return plainText(fromHTML: mine) }
+        // Plain text: up to the quote's "wrote:" line or the forward header, leaving out quoted lines.
         var lines: [Substring] = []
         for line in body.split(separator: "\n", omittingEmptySubsequences: false) {
-            if line.hasPrefix("Begin forwarded message:") || (line.hasSuffix("wrote:") && line.hasPrefix("On ")) { break }
+            if line.hasPrefix(Self.forwardMarker) || (line.hasSuffix("wrote:") && line.hasPrefix("On ")) { break }
             if !line.hasPrefix(">") { lines.append(line) }
         }
         return lines.joined(separator: "\n")
     }
 
+    /// The HTML of what you wrote yourself, without the quote and the signature (nil for plain text).
+    private var ownHTML: String? {
+        guard var mine = html else { return nil }
+        for marker in ["<div class=\"wren-quote\"", "<div class=\"wren-forward\"", "<div class=\"wren-signature\""] {
+            if let r = mine.range(of: marker) { mine = String(mine[..<r.lowerBound]) }
+        }
+        return mine
+    }
+
     /// Whether what you wrote talks about an attachment ("attached", "see attachment", "enclosed") while nothing is
-    /// attached: the reminder Mail gives before sending.
+    /// attached, nor a picture put in what you wrote: the reminder Mail gives before sending.
     public var forgotAttachment: Bool {
-        files.isEmpty && ownText.range(of: #"(?i)\b(attach(ed|ing|ment|ments)?|enclosed|pfa)\b"#, options: .regularExpression) != nil
+        let mine = ownHTML ?? ""
+        let picture = picturesInText.contains { $0.cid.map { mine.contains("cid:\($0)") } ?? false }
+        return files.isEmpty && !picture && ownText.range(of: #"(?i)\b(attach(ed|ing|ment|ments)?|enclosed|pfa)\b"#, options: .regularExpression) != nil
     }
 
     /// Plain text as editor HTML: escaped, with line breaks kept.
@@ -230,9 +294,31 @@ public struct Draft: Codable, Hashable, Sendable, Identifiable {
         escapeHTML(text).replacingOccurrences(of: "\n", with: "<br>")
     }
 
+    static let forwardMarker = "---------- Forwarded message ---------"
+
+    /// The forward's header lines, as the web writes them.
+    static func forwardHeader(_ email: Email) -> [String] {
+        var header = [forwardMarker]
+        if let from = email.from, !from.isEmpty { header.append("From: " + from.map(\.formatted).joined(separator: ", ")) }
+        if let date = email.receivedAt { header.append("Date: " + date.formatted(date: .long, time: .shortened)) }
+        header.append("Subject: " + (email.subject ?? ""))
+        if let to = email.to, !to.isEmpty { header.append("To: " + to.map(\.formatted).joined(separator: ", ")) }
+        if let cc = email.cc, !cc.isEmpty { header.append("Cc: " + cc.map(\.email).joined(separator: ", ")) }
+        return header
+    }
+
+    /// The forwarded message under its header, in a `wren-forward` block (not folded away like a quote).
+    static func forwardedHTML(_ email: Email, header: [String]) -> String {
+        "<div class=\"wren-forward\">\(header.map(escapeHTML).joined(separator: "<br>"))<br><br>\(quoteBody(email))</div>"
+    }
+
+    private static func quoteBody(_ email: Email) -> String {
+        email.html.map { Trackers.strip($0).html } ?? "<pre style=\"white-space:pre-wrap;font-family:inherit\">\(escapeHTML(email.text))</pre>"
+    }
+
     /// The message being answered, in a blockquote as the web app quotes it, trackers taken out.
     static func quoted(_ email: Email, intro: String?) -> String {
-        let body = email.html.map { Trackers.strip($0).html } ?? "<pre style=\"white-space:pre-wrap;font-family:inherit\">\(escapeHTML(email.text))</pre>"
+        let body = quoteBody(email)
         let lead = intro.map { "<div>\(escapeHTML($0))</div>" } ?? ""
         return "<br><br><div class=\"wren-quote\">\(lead)<blockquote type=\"cite\" style=\"margin:0 0 0 .8ex;border-left:1px solid #ccc;padding-left:1ex\">\(body)</blockquote></div>"
     }
@@ -248,11 +334,64 @@ public struct Draft: Codable, Hashable, Sendable, Identifiable {
     }
 }
 
+/// A draft as Wren saved it: its id, and the ids its files and pictures have there.
+public struct SavedDraft: Codable, Hashable, Sendable {
+    public var id: String
+    /// Each file's and picture's id in the saved draft, by the id it had before. Wren gives a draft its own copy of
+    /// a file another message has, such as the draft it replaces, which is deleted with its copies.
+    public var blobIds: [String: String]
+
+    public init(id: String, blobIds: [String: String] = [:]) {
+        self.id = id
+        self.blobIds = blobIds
+    }
+}
+
+extension Draft {
+    /// Carry on from the copy just saved: the next save replaces it, and names its files by the ids they have in it
+    /// (the old ones went with the draft it replaced).
+    public mutating func adopt(_ saved: SavedDraft) {
+        replaces = saved.id
+        func moved(_ file: File) -> File {
+            var file = file
+            file.blobId = saved.blobIds[file.blobId] ?? file.blobId
+            return file
+        }
+        files = files.map(moved)
+        pictures = pictures?.map(moved)
+    }
+
+    /// Which of a saved copy's attachments (`parts`) each of this draft's files and pictures became. One uploaded
+    /// since the last save is still its own, with the same id; copies have new ids, found for pictures by Content-ID
+    /// and for files by name and size, in order, then by position when what's left still pairs up.
+    func blobIds(savedAs parts: [BodyPart]) -> [String: String] {
+        var left = parts.filter { $0.blobId != nil }
+        var ids: [String: String] = [:]
+        // Pairs a file with the first part left that matches, if there is one.
+        func paired(_ file: File, _ matches: (BodyPart) -> Bool) -> Bool {
+            guard let i = left.firstIndex(where: matches) else { return false }
+            ids[file.blobId] = left.remove(at: i).blobId
+            return true
+        }
+        func bare(_ cid: String?) -> String? { cid?.trimmingCharacters(in: CharacterSet(charactersIn: "<>")) }
+        var pictures = picturesInText.filter { p in !paired(p, { $0.blobId == p.blobId }) }
+        var files = self.files.filter { f in !paired(f, { $0.blobId == f.blobId }) }
+        pictures = pictures.filter { p in !paired(p, { bare($0.cid) == bare(p.cid) }) }
+        files = files.filter { f in !paired(f, { $0.name == f.name && $0.size == f.size }) }
+        // A name Wren shortened, say.
+        if pictures.isEmpty, files.count == left.count {
+            for (file, part) in zip(files, left) { ids[file.blobId] = part.blobId }
+        }
+        return ids
+    }
+}
+
 extension Identity {
     /// The identity a message was sent to, so a reply goes out from the same address; otherwise the first.
-    public static func best(for email: Email, among identities: [Identity]) -> Identity? {
+    /// The identity a message was sent to, else your Default From (Preferences), else the first.
+    public static func best(for email: Email, among identities: [Identity], defaultFrom: String? = nil) -> Identity? {
         let addressed = Set(((email.to ?? []) + (email.cc ?? []) + (email.from ?? [])).map { $0.email.lowercased() })
-        return identities.first { addressed.contains($0.email.lowercased()) } ?? identities.first
+        return identities.first { addressed.contains($0.email.lowercased()) } ?? preferred(defaultFrom, among: identities)
     }
 }
 
@@ -381,7 +520,7 @@ public func plainText(fromHTML html: String) -> String {
     }
     for (pattern, replacement) in [
         ("(?i)<br\\s*/?>", "\n"),
-        ("(?i)</(p|div|tr|li|h[1-6]|blockquote|table)\\s*>", "\n"),
+        ("(?i)</(p|div|tr|li|h[1-6]|blockquote|table|pre)\\s*>", "\n"),
         ("(?i)<li\\b[^>]*>", "• "),
         ("(?s)<[^>]+>", ""),
     ] {
@@ -395,26 +534,66 @@ public func plainText(fromHTML html: String) -> String {
     return s.trimmingCharacters(in: .whitespacesAndNewlines)
 }
 
-/// The times Mail-style menus offer for snoozing and for sending later.
+/// The times the menus offer, as Wren on the web offers them: for snoozing, and for sending later. Each menu adds
+/// its own "Pick Date & Time…".
 public struct SnoozeTime: Sendable {
     public var title: String
     public var date: Date
 
-    public static func choices(now: Date = .now, calendar: Calendar = .current) -> [SnoozeTime] {
-        func at(_ hour: Int, daysAhead: Int) -> Date {
-            let day = calendar.date(byAdding: .day, value: daysAhead, to: calendar.startOfDay(for: now))!
-            return calendar.date(bySettingHour: hour, minute: 0, second: 0, of: day)!
-        }
+    /// Snoozing: Later Today (three hours on, on the hour; not after 6 PM, nor when that's tomorrow already), Tomorrow
+    /// and This Weekend and Next Week at 8 AM (the coming Saturday and Monday, a week on when it's that day today).
+    public static func snoozeChoices(now: Date = .now, calendar: Calendar = .current) -> [SnoozeTime] {
+        let hour = calendar.component(.hour, from: now)
+        let laterToday = calendar.date(bySettingHour: hour, minute: 0, second: 0, of: now)!.addingTimeInterval(3 * 3600)
         var list: [SnoozeTime] = []
-        let tonight = at(21, daysAhead: 0)
-        if tonight.timeIntervalSince(now) > 30 * 60 { list.append(SnoozeTime(title: "Tonight at \(tonight.formatted(date: .omitted, time: .shortened))", date: tonight)) }
-        let tomorrow = at(8, daysAhead: 1)
-        list.append(SnoozeTime(title: "Tomorrow at \(tomorrow.formatted(date: .omitted, time: .shortened))", date: tomorrow))
-        // The coming Monday morning (a week on, if today is Monday).
-        let weekday = calendar.component(.weekday, from: now)
-        let untilMonday = (9 - weekday) % 7 == 0 ? 7 : (9 - weekday) % 7
-        let monday = at(8, daysAhead: untilMonday)
-        list.append(SnoozeTime(title: "Next Week (\(monday.formatted(.dateTime.weekday(.abbreviated).hour().minute())))", date: monday))
+        if hour < 18, calendar.isDate(laterToday, inSameDayAs: now) {
+            list.append(SnoozeTime(title: "Later Today (\(laterToday.formatted(date: .omitted, time: .shortened)))", date: laterToday))
+        }
+        let tomorrow = at(8, daysAhead: 1, from: now, calendar: calendar)
+        let weekend = at(8, daysAhead: daysUntil(7, from: now, calendar: calendar), from: now, calendar: calendar)
+        let monday = at(8, daysAhead: daysUntil(2, from: now, calendar: calendar), from: now, calendar: calendar)
+        list.append(SnoozeTime(title: "Tomorrow (\(short(tomorrow)))", date: tomorrow))
+        list.append(SnoozeTime(title: "This Weekend (\(short(weekend)))", date: weekend))
+        list.append(SnoozeTime(title: "Next Week (\(short(monday)))", date: monday))
         return list
+    }
+
+    /// Sending later: Tomorrow Morning (8 AM), Tomorrow Afternoon (1 PM) and Monday Morning (the coming Monday at 8 AM,
+    /// a week on when it's Monday today).
+    public static func sendLaterChoices(now: Date = .now, calendar: Calendar = .current) -> [SnoozeTime] {
+        let morning = at(8, daysAhead: 1, from: now, calendar: calendar)
+        let afternoon = at(13, daysAhead: 1, from: now, calendar: calendar)
+        let monday = at(8, daysAhead: daysUntil(2, from: now, calendar: calendar), from: now, calendar: calendar)
+        return [
+            SnoozeTime(title: "Tomorrow Morning (\(short(morning)))", date: morning),
+            SnoozeTime(title: "Tomorrow Afternoon (\(short(afternoon)))", date: afternoon),
+            SnoozeTime(title: "Monday Morning (\(monday.formatted(.dateTime.month(.abbreviated).day().hour().minute())))", date: monday),
+        ]
+    }
+
+    /// The soonest "Pick Date & Time…" snoozes until: a minute from now.
+    public static func earliestPick(now: Date = .now) -> Date { now.addingTimeInterval(60) }
+
+    /// Where "Pick Date & Time…" starts: tomorrow at 8 AM, as Tomorrow in the menu.
+    public static func pickStart(now: Date = .now, calendar: Calendar = .current) -> Date {
+        at(8, daysAhead: 1, from: now, calendar: calendar)
+    }
+
+    /// Whether a picked time can be snoozed until: at least a minute ahead.
+    public static func canPick(_ date: Date, now: Date = .now) -> Bool { date >= earliestPick(now: now) }
+
+    private static func at(_ hour: Int, daysAhead: Int, from now: Date, calendar: Calendar) -> Date {
+        let day = calendar.date(byAdding: .day, value: daysAhead, to: calendar.startOfDay(for: now))!
+        return calendar.date(bySettingHour: hour, minute: 0, second: 0, of: day)!
+    }
+
+    /// Days until the next given weekday (1 is Sunday), a whole week when it's that day today.
+    private static func daysUntil(_ weekday: Int, from now: Date, calendar: Calendar) -> Int {
+        let days = (weekday - calendar.component(.weekday, from: now) + 7) % 7
+        return days == 0 ? 7 : days
+    }
+
+    private static func short(_ date: Date) -> String {
+        date.formatted(.dateTime.weekday(.abbreviated).hour().minute())
     }
 }
