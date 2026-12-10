@@ -131,6 +131,7 @@ mail apps have to be turned on in Wren (Admin → Settings & policies → Securi
   from `pgp/` with `npm ci && npm run build`); it's never downloaded. It runs in a hidden web page that
   can't reach the network. Your private key is kept in your login keychain still protected by its
   passphrase; the passphrase unlocks it in memory until you quit or choose Lock, and is never saved.
+  The MIME message inside a PGP/MIME one is read in Rust (`engine/src/mime.rs`), outside the web page.
   Encrypted mail is shown without remote pictures, and drafts written with Encrypt on are saved encrypted.
 - Spotlight's index of your conversations stays on your Mac, and each account's entries are deleted
   when you remove the account.
@@ -149,7 +150,7 @@ mail apps have to be turned on in Wren (Admin → Settings & policies → Securi
 
 ## Building
 
-You need macOS 14 (Sonoma) or later, Xcode 16 or later, and [Rust](https://rustup.rs): part of the
+You need macOS 14 (Sonoma) or later, Xcode 16 or later, and [Rust](https://rustup.rs) 1.98 or later: part of the
 mail engine is in Rust (`engine/`, see [docs/rust-engine.md](docs/rust-engine.md)), and Xcode and
 `bundle.sh` build it with `scripts/build-engine.sh`.
 

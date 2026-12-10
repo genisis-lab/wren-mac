@@ -73,6 +73,7 @@
 		8CF3B03504E2BD1B9D15FFD1 /* ConversationList.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1ABA3B4BA24FB561FE333168 /* ConversationList.swift */; };
 		8D55B1CD6F6C7951898AFA04 /* KeyShortcuts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 522F24788BAE52301EFCDA51 /* KeyShortcuts.swift */; };
 		902CB540957C56464BE82E99 /* OpenPGP.js LICENSE (LGPL-3.0).txt in Resources */ = {isa = PBXBuildFile; fileRef = 86746A82D57839174F40D61C /* OpenPGP.js LICENSE (LGPL-3.0).txt */; };
+		941F22B2DB314BB628AEB25B /* mail-parser LICENSE (MIT).txt in Resources */ = {isa = PBXBuildFile; fileRef = 79ADD1885C142E67D4700D6C /* mail-parser LICENSE (MIT).txt */; };
 		948FA665D25E613E863953C8 /* ListNotices.swift in Sources */ = {isa = PBXBuildFile; fileRef = 873C9639B6CE1ABB893C59CC /* ListNotices.swift */; };
 		9617B3F23E608D0FC5D24F92 /* Updates.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABEC626D53C7A267F87F52BB /* Updates.swift */; };
 		9757F2B6222DFF04ECDCC030 /* ConversationWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9D3AC8891C097B13FDCA597 /* ConversationWindow.swift */; };
@@ -100,7 +101,6 @@
 		CFFF9B80C337BF7181784E6B /* ContactsWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 556BC816E307F71C0F76EE7B /* ContactsWindow.swift */; };
 		D20D98BD71FA61276B06B2F0 /* SnoozeSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0D1D35E6FD550B0B98BBB909 /* SnoozeSheet.swift */; };
 		D6692F749682453FFEA2246A /* ParcelViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = EFC3373A2F7DD58B6C3D62D6 /* ParcelViews.swift */; };
-		D7DF2F24346216A9D337682D /* postal-mime LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = CACFA6D110D477919063619C /* postal-mime LICENSE.txt */; };
 		D85A2D6A43BB7540A8172440 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 86D356DA16B86D69B1A8DFAA /* Assets.xcassets */; };
 		D8CBA5B9998AD945D6F03D5A /* FiltersSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 017CC1465E45C929AE05BBF5 /* FiltersSettings.swift */; };
 		D9EE3C3F664C631ECA6A7B71 /* AdminSettingsPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 78F4360B83B5C994A89C6082 /* AdminSettingsPage.swift */; };
@@ -196,6 +196,7 @@
 		76D15A925126463D0E10B927 /* AdminPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdminPanel.swift; sourceTree = "<group>"; };
 		771DF2C89DAF5F2DD43F1864 /* Wren.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Wren.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		78F4360B83B5C994A89C6082 /* AdminSettingsPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdminSettingsPage.swift; sourceTree = "<group>"; };
+		79ADD1885C142E67D4700D6C /* mail-parser LICENSE (MIT).txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "mail-parser LICENSE (MIT).txt"; sourceTree = "<group>"; };
 		7BC8CDBE0BD66768FEE28C45 /* SenderPictures.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SenderPictures.swift; sourceTree = "<group>"; };
 		7BFCAC5A2F559F158658A6DE /* JunkSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JunkSettings.swift; sourceTree = "<group>"; };
 		7C78688BEF761F0EB27D30C8 /* pgp.html */ = {isa = PBXFileReference; lastKnownFileType = text.html; path = pgp.html; sourceTree = "<group>"; };
@@ -238,7 +239,6 @@
 		C8C26B8B47D74D725883757C /* MessageWebView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MessageWebView.swift; sourceTree = "<group>"; };
 		C99B3009EA9CD4636F4E10AC /* EncryptionKeys.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EncryptionKeys.swift; sourceTree = "<group>"; };
 		C9D3AC8891C097B13FDCA597 /* ConversationWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConversationWindow.swift; sourceTree = "<group>"; };
-		CACFA6D110D477919063619C /* postal-mime LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "postal-mime LICENSE.txt"; sourceTree = "<group>"; };
 		CB537239092D38D0F158D689 /* pgp.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = pgp.js; sourceTree = "<group>"; };
 		CC6CFD2BF46C1873DF8C4310 /* MailStore+Reader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MailStore+Reader.swift"; sourceTree = "<group>"; };
 		CDA3D10C45B20FDF0CF861D3 /* ViewingSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ViewingSettings.swift; sourceTree = "<group>"; };
@@ -376,11 +376,11 @@
 			children = (
 				1D8DC890BD72308AE2511B48 /* Credits.html */,
 				722584B727843243C9A10E33 /* GPL-3.0.txt */,
+				79ADD1885C142E67D4700D6C /* mail-parser LICENSE (MIT).txt */,
 				0CF6EF3EBAA57B99052E7FFA /* noble LICENSE (MIT).txt */,
 				86746A82D57839174F40D61C /* OpenPGP.js LICENSE (LGPL-3.0).txt */,
 				7C78688BEF761F0EB27D30C8 /* pgp.html */,
 				CB537239092D38D0F158D689 /* pgp.js */,
-				CACFA6D110D477919063619C /* postal-mime LICENSE.txt */,
 			);
 			path = Resources;
 			sourceTree = "<group>";
@@ -570,10 +570,10 @@
 				B8BD046F1263F03E32ABA0CF /* Credits.html in Resources */,
 				C134390743737CF367701178 /* GPL-3.0.txt in Resources */,
 				902CB540957C56464BE82E99 /* OpenPGP.js LICENSE (LGPL-3.0).txt in Resources */,
+				941F22B2DB314BB628AEB25B /* mail-parser LICENSE (MIT).txt in Resources */,
 				2E9D20277EE582B29C8875F4 /* noble LICENSE (MIT).txt in Resources */,
 				9F07A6D8FDE147AB3816E17E /* pgp.html in Resources */,
 				04EAB9D1427DF1170421BA81 /* pgp.js in Resources */,
-				D7DF2F24346216A9D337682D /* postal-mime LICENSE.txt in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -45,3 +45,23 @@ test('A generated key is passphrase-protected, opens with its passphrase and enc
   assert.equal((await wren.decryptText('g', sealed.value, [])).value.text, 'hello');
   await wren.lock(null);
 });
+
+test('PGP/MIME: the decrypted MIME message comes back whole, and detached signatures are checked', async () => {
+  assert.ok((await wren.unlock('m', privateKey, password)).value);
+  const mime = 'Content-Type: text/plain; charset=utf-8\r\n\r\nCafé ☕\r\n';
+  const bytes = new TextEncoder().encode(mime);
+  const signingKey = await openpgp.decryptKey({ privateKey: await openpgp.readPrivateKey({ armoredKey: privateKey }), passphrase: password });
+  const sealed = await openpgp.encrypt({
+    message: await openpgp.createMessage({ binary: bytes }), encryptionKeys: await openpgp.readKey({ armoredKey: publicKey }), signingKeys: signingKey, format: 'binary',
+  });
+  const b64 = (u8) => Buffer.from(u8).toString('base64');
+  const opened = await wren.decryptMime('m', b64(sealed), [publicKey]);
+  assert.equal(Buffer.from(opened.value.data, 'base64').toString('utf8'), mime);
+  assert.equal(opened.value.signature, 'valid');
+
+  const signature = await openpgp.sign({ message: await openpgp.createMessage({ binary: bytes }), signingKeys: signingKey, detached: true });
+  assert.equal((await wren.verifyDetached(b64(bytes), signature, [publicKey])).value, 'valid');
+  assert.equal((await wren.verifyDetached(b64(new TextEncoder().encode(mime + 'x')), signature, [publicKey])).value, 'bad');
+  assert.equal((await wren.verifyDetached(b64(bytes), signature, [])).value, 'unknown');
+  await wren.lock(null);
+});

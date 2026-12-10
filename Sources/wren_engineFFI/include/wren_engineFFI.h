@@ -301,6 +301,16 @@ RustBuffer uniffi_wren_engine_fn_func_mbox_with_wren_headers(RustBuffer raw, Rus
 RustBuffer uniffi_wren_engine_fn_func_mbox_without_wren_headers(RustBuffer raw, RustCallStatus *_Nonnull out_status
 );
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_FN_FUNC_MIME_READ
+#define UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_FN_FUNC_MIME_READ
+RustBuffer uniffi_wren_engine_fn_func_mime_read(RustBuffer raw, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_FN_FUNC_MIME_SIGNED_PART
+#define UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_FN_FUNC_MIME_SIGNED_PART
+RustBuffer uniffi_wren_engine_fn_func_mime_signed_part(RustBuffer raw, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_FFI_WREN_ENGINE_RUSTBUFFER_ALLOC
 #define UNIFFI_FFIDEF_FFI_WREN_ENGINE_RUSTBUFFER_ALLOC
 RustBuffer ffi_wren_engine_rustbuffer_alloc(uint64_t size, RustCallStatus *_Nonnull out_status
@@ -638,6 +648,18 @@ uint16_t uniffi_wren_engine_checksum_func_mbox_with_wren_headers(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_CHECKSUM_FUNC_MBOX_WITHOUT_WREN_HEADERS
 #define UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_CHECKSUM_FUNC_MBOX_WITHOUT_WREN_HEADERS
 uint16_t uniffi_wren_engine_checksum_func_mbox_without_wren_headers(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_CHECKSUM_FUNC_MIME_READ
+#define UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_CHECKSUM_FUNC_MIME_READ
+uint16_t uniffi_wren_engine_checksum_func_mime_read(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_CHECKSUM_FUNC_MIME_SIGNED_PART
+#define UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_CHECKSUM_FUNC_MIME_SIGNED_PART
+uint16_t uniffi_wren_engine_checksum_func_mime_signed_part(void
     
 );
 #endif

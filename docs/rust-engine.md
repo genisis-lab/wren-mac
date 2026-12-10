@@ -26,9 +26,11 @@ So Rust isn't here to replace a slow protocol stack. It's worth it for three thi
    Gmail's and Wren's label headers and dates, and writing entries. It's byte-level work on files of many
    gigabytes, and it stands alone. The file is mapped in Rust, so an import doesn't copy it across. Header
    lines ending in CRLF (as in Google Takeout) are now read one by one.
-2. **Raw message parsing on the Mac:** Raw Source, `.eml` files dropped on Wren, and the inside of a
-   decrypted PGP/MIME message, which postal-mime reads in the hidden web view today. With the
-   [`mail-parser`](https://crates.io/crates/mail-parser) crate, postal-mime can leave `pgp.js`.
+2. **Raw message parsing on the Mac** (done second): the inside of a decrypted PGP/MIME message, and the part
+   a PGP/MIME signature signs, are read in Rust with the [`mail-parser`](https://crates.io/crates/mail-parser)
+   crate (`engine/src/mime.rs`), and postal-mime has left `pgp.js`. OpenPGP.js still decrypts and checks
+   signatures. Raw Source shows the bytes as they arrived, and an `.eml` file is imported by the mbox code,
+   so neither needed a parser of its own.
 3. **Search words:** `SearchQuery.swift` is a copy of the web's `src/server/mail/search.ts`. One Rust
    parser, also built as WebAssembly for the web, would read every search the same way in both. This one
    needs a change in genisis-lab/mail too.
