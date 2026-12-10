@@ -16,6 +16,11 @@ struct SettingsView: View {
             AccountSettings()
                 .tabItem { Label("Accounts", systemImage: "person.crop.circle") }
                 .tag("account")
+            if !store.blockedLogins.isEmpty {
+                JunkSettings()
+                    .tabItem { Label("Junk", systemImage: "xmark.bin") }
+                    .tag("junk")
+            }
             ViewingSettings()
                 .tabItem { Label("Viewing", systemImage: "eyeglasses") }
                 .tag("viewing")

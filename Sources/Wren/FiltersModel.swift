@@ -50,9 +50,14 @@ final class FiltersModel {
 }
 
 extension MailStore {
-    /// The sign-ins whose personal account has filters or blocked addresses.
+    /// The sign-ins whose personal account has filters.
     var filterLogins: [Login] {
-        logins.filter { $0.personal?.has(Feature.filters) == true || $0.personal?.has(Feature.blocked) == true }
+        logins.filter { $0.personal?.has(Feature.filters) == true }
+    }
+
+    /// The sign-ins whose personal account has blocked addresses.
+    var blockedLogins: [Login] {
+        logins.filter { $0.personal?.has(Feature.blocked) == true }
     }
 }
 
