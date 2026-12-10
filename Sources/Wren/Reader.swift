@@ -669,7 +669,7 @@ private struct HTMLMessageBody: View {
     private var page: some View {
         MessageWebView(
             html: html, allowRemote: allowRemote, imageOrigin: imageOrigin, inline: email.attachments ?? [],
-            download: { [store, windowPlace] in try await store.download($0, in: windowPlace) }, openLink: open, height: $height,
+            download: { [store, windowPlace] in try await store.download($0, in: windowPlace) }, emailId: email.id, openLink: open, height: $height,
             zoom: textSize, find: find?.query ?? "", findCurrent: find?.current,
             onFound: { [find] count, y in
                 if let y { matchY = y }

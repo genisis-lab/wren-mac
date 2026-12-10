@@ -1740,7 +1740,20 @@ final class MailStore {
         guard let place, let login = login(place.login) else { return nil }
         var d = make(place.account, login.identities[place.account] ?? [])
         d.login = login.id
+        if Self.bccsMyself, let from = (login.identities[place.account] ?? []).first(where: { $0.id == d.identityId }) ?? (login.identities[place.account] ?? []).first {
+            d.addBccIfNew(from.email)
+        }
         return d
+    }
+
+    /// Settings → Composing.
+    static var bccsMyself: Bool { UserDefaults.standard.object(forKey: "alwaysBccMyself") as? Bool ?? false }
+    private static var quotesSelection: Bool { UserDefaults.standard.object(forKey: "quoteSelection") as? Bool ?? true }
+    private static var signatureAboveQuote: Bool { UserDefaults.standard.object(forKey: "signatureAboveQuote") as? Bool ?? true }
+
+    /// What's selected in the reader for this email, when Settings → Composing says to quote it.
+    private func selectedText(of email: Email) -> String? {
+        Self.quotesSelection ? ReaderSelection.shared.text[email.id] : nil
     }
 
     /// New messages come from the account being looked at, or the sign-in chosen in Settings → General, or the first.
@@ -1770,13 +1783,13 @@ final class MailStore {
     func replyDraft(to email: Email? = nil, all: Bool, in place: MailboxRef? = nil) -> Draft? {
         guard let email = email ?? replyTarget else { return nil }
         let signature = signsReplies(place ?? threadPlace)
-        return encrypted(email) { email in draft(in: place ?? threadPlace) { .reply(to: email, all: all, account: $0, identities: $1, signature: signature, defaultFrom: defaultFrom(place ?? threadPlace)) } }
+        return encrypted(email) { email in draft(in: place ?? threadPlace) { .reply(to: email, all: all, account: $0, identities: $1, signature: signature, defaultFrom: defaultFrom(place ?? threadPlace), quoting: selectedText(of: email), signatureAbove: Self.signatureAboveQuote) } }
     }
 
     func forwardDraft(of email: Email? = nil, in place: MailboxRef? = nil) -> Draft? {
         guard let email = email ?? replyTarget else { return nil }
         let signature = signsReplies(place ?? threadPlace)
-        return encrypted(email) { email in draft(in: place ?? threadPlace) { .forward(email, account: $0, identities: $1, signature: signature, defaultFrom: defaultFrom(place ?? threadPlace)) } }
+        return encrypted(email) { email in draft(in: place ?? threadPlace) { .forward(email, account: $0, identities: $1, signature: signature, defaultFrom: defaultFrom(place ?? threadPlace), quoting: selectedText(of: email), signatureAbove: Self.signatureAboveQuote) } }
     }
 
     /// A forward carrying the message as an attached .eml, for the message the menu names. Wren attaches only

@@ -25,9 +25,6 @@ struct SettingsView: View {
             SignatureSettings()
                 .tabItem { Label("Signatures", systemImage: "signature") }
                 .tag("signatures")
-            SavedRepliesSettings()
-                .tabItem { Label("Saved Replies", systemImage: "doc.text") }
-                .tag("replies")
             if !store.filterLogins.isEmpty {
                 FiltersSettings()
                     .tabItem { Label("Rules", systemImage: "line.3.horizontal.decrease.circle") }

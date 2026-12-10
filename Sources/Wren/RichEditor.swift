@@ -35,6 +35,10 @@ struct RichEditor: NSViewRepresentable {
     var pictures: [Draft.File] = []
     var picture: @MainActor (Draft.File) async throws -> Data = { _ in throw URLError(.fileDoesNotExist) }
 
+    /// Settings → Composing → Check spelling: "typing" marks misspellings as you write.
+    @AppStorage("spellCheck") private var spellCheck = "typing"
+    private var checksAsYouType: Bool { spellCheck == "typing" }
+
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     func makeNSView(context: Context) -> EditorWebView {
@@ -53,13 +57,18 @@ struct RichEditor: NSViewRepresentable {
         view.controller = controller
         view.setAccessibilityLabel("Message")
         controller.view = view
-        view.loadHTMLString(Self.document(html), baseURL: nil)
+        context.coordinator.spelling = checksAsYouType
+        view.loadHTMLString(Self.document(html, spelling: checksAsYouType), baseURL: nil)
         return view
     }
 
     func updateNSView(_ view: EditorWebView, context: Context) {
         context.coordinator.parent = self
         view.onFiles = onFiles
+        if context.coordinator.spelling != checksAsYouType {
+            context.coordinator.spelling = checksAsYouType
+            controller.call("document.getElementById('wren-editor').spellcheck = on", ["on": checksAsYouType])
+        }
     }
 
     /// Whether a file is a picture, to go in the text rather than be attached.
@@ -67,7 +76,7 @@ struct RichEditor: NSViewRepresentable {
         UTType(filenameExtension: url.pathExtension)?.conforms(to: .image) == true
     }
 
-    static func document(_ html: String) -> String {
+    static func document(_ html: String, spelling: Bool = true) -> String {
         """
         <!doctype html><html><head><meta charset="utf-8">
         <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src cid: data:; style-src 'unsafe-inline'; font-src data:; form-action 'none'">
@@ -81,7 +90,7 @@ struct RichEditor: NSViewRepresentable {
         h2 { font-size: 1.3em; margin: 0.5em 0 0.3em; }
         pre { margin: 0.3em 0; white-space: pre-wrap; font: 12px/1.45 ui-monospace, Menlo, monospace; }
         a { color: -apple-system-blue; }
-        </style></head><body><div id="wren-editor" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Message" spellcheck="true">\(html)</div></body></html>
+        </style></head><body><div id="wren-editor" contenteditable="true" role="textbox" aria-multiline="true" aria-label="Message" spellcheck="\(spelling)">\(html)</div></body></html>
         """
     }
 
@@ -228,6 +237,8 @@ struct RichEditor: NSViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler, WKURLSchemeHandler {
         var parent: RichEditor
+        /// Whether the page marks misspellings now (see `RichEditor.spellCheck`).
+        var spelling: Bool?
         private var stopped = Set<ObjectIdentifier>()
 
         init(_ parent: RichEditor) {

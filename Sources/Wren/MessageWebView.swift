@@ -22,6 +22,8 @@ struct MessageWebView: NSViewRepresentable {
     var imageOrigin: String? = nil
     let inline: [BodyPart]
     let download: @MainActor (BodyPart) async throws -> Data
+    /// The email shown, so what's selected in it can be quoted in a reply (see `ReaderSelection`).
+    var emailId: String? = nil
     let openLink: (URL) -> Void
     @Binding var height: CGFloat
     /// Text size in the reader (View → Bigger and Smaller), 1 for as sent.
@@ -49,11 +51,12 @@ struct MessageWebView: NSViewRepresentable {
         config.setURLSchemeHandler(context.coordinator, forURLScheme: "cid")
         // The message's scripts are off; these run in the app's own script world: they colour ordinary mail for dark
         // mode, fit the message to the reader and report its height, mark what Find looks for, and handle links.
-        for source in [Self.darkScript, Self.fitScript, Self.findScript, Self.linkScript] {
+        for source in [Self.darkScript, Self.fitScript, Self.findScript, Self.linkScript, Self.selectionScript] {
             config.userContentController.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .defaultClient))
         }
         config.userContentController.add(context.coordinator, contentWorld: .defaultClient, name: "height")
         config.userContentController.add(context.coordinator, contentWorld: .defaultClient, name: "link")
+        config.userContentController.add(context.coordinator, contentWorld: .defaultClient, name: "selection")
         let view = MessageWKWebView(frame: .zero, configuration: config)
         view.navigationDelegate = context.coordinator
         view.pageZoom = zoom
@@ -210,6 +213,21 @@ struct MessageWebView: NSViewRepresentable {
     };
     """
 
+    /// What's selected, told to the app a moment after it changes, so a reply can quote just that.
+    private static let selectionScript = #"""
+    (() => {
+      let timer = null;
+      document.addEventListener('selectionchange', () => {
+        clearTimeout(timer);
+        timer = setTimeout(() => webkit.messageHandlers.selection.postMessage(String(window.getSelection())), 150);
+      });
+    })();
+    """#
+
+    static func dismantleNSView(_ view: MessageWKWebView, coordinator: Coordinator) {
+        if let id = coordinator.parent.emailId { ReaderSelection.shared.text[id] = nil }
+    }
+
     /// Links: hovering one shows where it really goes (see `showWhereLinksGo`), and a click comes to Wren with the
     /// link's text, so one whose text names another site is checked before it opens.
     private static let linkScript = #"""
@@ -334,6 +352,13 @@ struct MessageWebView: NSViewRepresentable {
         private var pageHeight: CGFloat = 0
 
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+            if message.name == "selection" {
+                if let id = parent.emailId {
+                    let picked = (message.body as? String) ?? ""
+                    ReaderSelection.shared.text[id] = picked.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : picked
+                }
+                return
+            }
             if message.name == "link" {
                 if let body = message.body as? [String: Any], let href = body["href"] as? String { clicked(href, text: body["text"] as? String ?? "") }
                 return
@@ -467,4 +492,12 @@ final class MessageWKWebView: WKWebView {
             nextResponder?.scrollWheel(with: event)
         }
     }
+}
+
+
+/// What's selected in each message the reader shows (by email id), for "Include selected text" when replying.
+@MainActor
+final class ReaderSelection {
+    static let shared = ReaderSelection()
+    var text: [String: String] = [:]
 }

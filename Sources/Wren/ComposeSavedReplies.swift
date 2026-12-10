@@ -33,7 +33,7 @@ struct SavedRepliesMenu: View {
     }
 
     private func manage() {
-        UserDefaults.standard.set("replies", forKey: "settingsTab")
+        UserDefaults.standard.set("composing", forKey: "settingsTab")
         openSettings()
     }
 }
