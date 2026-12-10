@@ -162,9 +162,10 @@ struct ComposeView: View {
                     .help("Insert Picture")
                 Button { discard() } label: { Label("Delete Draft", systemImage: "trash") }
                     .help("Delete Draft")
-                sendLater
-                sendButton
             }
+            // Send Later and Send at the end, each on its own, as Send is in Mail.
+            ToolbarItem(placement: .primaryAction) { sendLater }
+            ToolbarItem(placement: .primaryAction) { sendButton }
         }
         .fileImporter(isPresented: $picking, allowedContentTypes: pickable, allowsMultipleSelection: true) { picked($0) }
         .sheet(isPresented: $scheduling) {
