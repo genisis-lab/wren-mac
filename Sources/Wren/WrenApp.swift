@@ -21,6 +21,7 @@ struct WrenApp: App {
             SidebarCommands()
             ToolbarCommands()
             MailCommands(store: store)
+            FormatCommands()
             UpdateCommands(updates: updates)
         }
         // Links and files are the app delegate's: SwiftUI would otherwise rebuild this window for each one.
@@ -200,11 +201,6 @@ struct MailCommands: Commands {
                 NSApp.activate()
             }
             .disabled(!signedIn)
-        }
-        // There's no Format menu, so Insert Picture… goes under Edit.
-        CommandGroup(after: .pasteboard) {
-            Divider()
-            InsertPictureCommand()
         }
         CommandGroup(after: .toolbar) { ReaderTextSize() }
         CommandMenu("Mailbox") {

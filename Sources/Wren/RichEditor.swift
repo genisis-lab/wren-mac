@@ -128,6 +128,27 @@ struct RichEditor: NSViewRepresentable {
       const esc = (t) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
       window.wrenEditor = {
         run(command) { restore(); document.execCommand(command, false, null); send(); report(); },
+        // A colour or size (foreColor, fontSize) as inline CSS spans, which the sent HTML keeps as they are.
+        style(command, value) {
+          restore();
+          document.execCommand('styleWithCSS', false, true);
+          document.execCommand(command, false, value);
+          document.execCommand('styleWithCSS', false, false);
+          send(); report();
+        },
+        // Automatic text colour: takes any colour off the selected text, so it shows in the reader's own.
+        clearColor() {
+          restore();
+          const s = getSelection();
+          if (!s.rangeCount) return;
+          const r = s.getRangeAt(0);
+          for (const el of ed.querySelectorAll('span[style*="color"], font[color]')) {
+            if (!r.intersectsNode(el)) continue;
+            el.style.removeProperty('color');
+            el.removeAttribute('color');
+          }
+          send(); report();
+        },
         // Heading and Code make the paragraph an h2 or a pre, as on the web; again makes it a plain one.
         block(tag) {
           restore();
@@ -315,6 +336,11 @@ final class EditorController {
     }
 
     func run(_ command: String) { if isTyping { call("wrenEditor.run(command)", ["command": command]) } }
+    /// Text colour (a CSS colour; empty for Automatic) or size (1 to 7) for the selected text, from the format bar.
+    func color(_ value: String) {
+        if value.isEmpty { call("wrenEditor.clearColor()") } else { call("wrenEditor.style('foreColor', value)", ["value": value]) }
+    }
+    func size(_ value: Int) { call("wrenEditor.style('fontSize', value)", ["value": value]) }
     /// Heading (h2) or Code (pre) for the paragraph, or back to a plain one.
     func block(_ tag: String) { if isTyping { call("wrenEditor.block(tag)", ["tag": tag]) } }
     func toggleQuote() { if isTyping { call("wrenEditor.quote()") } }
@@ -394,7 +420,7 @@ final class EditorWebView: WKWebView {
 }
 
 /// The web app's formatting for the editor: headings, bold, italic, underline, strikethrough, links, lists, quotes and
-/// code, and Remove Formatting, with the usual keyboard shortcuts.
+/// code, colour and size, and Remove Formatting. (Bold, Italic, Underline, lists and Quote have their shortcuts in the Format menu.)
 struct FormatBar: View {
     let state: FormatState
     let editor: EditorController
@@ -406,6 +432,8 @@ struct FormatBar: View {
             styles
             Divider().frame(height: 16).padding(.horizontal, 4)
             blocks
+            Divider().frame(height: 16).padding(.horizontal, 4)
+            textStyle
             Divider().frame(height: 16).padding(.horizontal, 4)
             button("Remove Formatting", "eraser", on: false) { editor.run("removeFormat") }
             Spacer()
@@ -424,10 +452,46 @@ struct FormatBar: View {
     /// How the words look.
     @ViewBuilder private var styles: some View {
         button("Heading", "textformat.size", on: state.heading) { editor.block("h2") }
-        button("Bold", "bold", on: state.bold, key: "b") { editor.run("bold") }
-        button("Italic", "italic", on: state.italic, key: "i") { editor.run("italic") }
-        button("Underline", "underline", on: state.underline, key: "u") { editor.run("underline") }
+        button("Bold", "bold", on: state.bold) { editor.run("bold") }
+        button("Italic", "italic", on: state.italic) { editor.run("italic") }
+        button("Underline", "underline", on: state.underline) { editor.run("underline") }
         button("Strikethrough", "strikethrough", on: state.strikethrough) { editor.run("strikeThrough") }
+    }
+
+    private static let colors: [(name: String, css: String)] = [
+        ("Red", "#FF3B30"), ("Orange", "#FF9500"), ("Green", "#34C759"), ("Blue", "#007AFF"),
+        ("Purple", "#AF52DE"), ("Pink", "#FF2D55"), ("Brown", "#A2845E"), ("Gray", "#8E8E93"),
+    ]
+    private static let sizes: [(name: String, value: Int)] = [("Small", 2), ("Normal", 3), ("Large", 5), ("Huge", 6)]
+
+    /// Text colour and size.
+    @ViewBuilder private var textStyle: some View {
+        Menu {
+            Button("Automatic") { editor.color("") }
+            Divider()
+            ForEach(Self.colors, id: \.name) { item in
+                Button(item.name) { editor.color(item.css) }
+            }
+        } label: {
+            Image(systemName: "paintpalette").frame(width: 24, height: 20)
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("Text Color")
+        .accessibilityLabel("Text Color")
+        Menu {
+            ForEach(Self.sizes, id: \.name) { item in
+                Button(item.name) { editor.size(item.value) }
+            }
+        } label: {
+            Image(systemName: "textformat.size.larger").frame(width: 24, height: 20)
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("Text Size")
+        .accessibilityLabel("Text Size")
     }
 
     /// Links, lists, quotes and code.
@@ -437,9 +501,9 @@ struct FormatBar: View {
             link = ""
             linking = true
         }
-        button("Bulleted List", "list.bullet", on: state.bullets, key: "7", shift: true) { editor.run("insertUnorderedList") }
-        button("Numbered List", "list.number", on: state.numbers, key: "8", shift: true) { editor.run("insertOrderedList") }
-        button("Quote", "text.quote", on: state.quote, key: "'") { editor.toggleQuote() }
+        button("Bulleted List", "list.bullet", on: state.bullets) { editor.run("insertUnorderedList") }
+        button("Numbered List", "list.number", on: state.numbers) { editor.run("insertOrderedList") }
+        button("Quote", "text.quote", on: state.quote) { editor.toggleQuote() }
         button("Code", "chevron.left.forwardslash.chevron.right", on: state.code) { editor.block("pre") }
     }
 

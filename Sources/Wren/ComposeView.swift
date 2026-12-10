@@ -28,6 +28,8 @@ struct ComposeView: View {
     @State private var suggestion = 0
     @FocusState private var focus: Field?
     @State private var editor = EditorController()
+    /// The formatting bar (Aa in the toolbar, Format → Show Formatting).
+    @AppStorage("composeShowsFormatBar") private var showsFormatBar = false
     @State private var format = FormatState()
     /// Changed to start the editor over with the draft's text (after an encrypted draft is opened).
     @State private var editorVersion = 0
@@ -91,9 +93,10 @@ struct ComposeView: View {
             }
             Divider()
             row("Subject:") {
-                TextField("Subject", text: $draft.subject)
+                TextField("", text: $draft.subject)
                     .textFieldStyle(.plain)
                     .labelsHidden()
+                    .accessibilityLabel("Subject")
                     .focused($focus, equals: .subject)
             }
             if identities.count > 1 {
@@ -109,8 +112,10 @@ struct ComposeView: View {
             }
             notes
             Divider()
-            FormatBar(state: format, editor: editor)
-                .disabled(usesPGP)
+            if showsFormatBar {
+                FormatBar(state: format, editor: editor)
+                    .disabled(usesPGP)
+            }
             messageText
             if !draft.files.isEmpty || uploading > 0 {
                 Divider()
@@ -143,33 +148,13 @@ struct ComposeView: View {
         .navigationTitle(draft.subject.isEmpty ? "New Message" : draft.subject)
         .navigationSubtitle(saveState.text)
         .toolbar {
-            ToolbarItemGroup(placement: .navigation) {
-                Button {
-                    send(at: nil)
-                } label: {
-                    if busy { ProgressView().controlSize(.small) } else { Label("Send", systemImage: "paperplane.fill") }
-                }
-                .help(mayWrite ? "Send (⇧⌘D)" : "You can read this shared mailbox, but not send from it")
-                .keyboardShortcut("d", modifiers: [.command, .shift])
-                .disabled(!canSend)
-                Menu {
-                    ForEach(SnoozeTime.sendLaterChoices(), id: \.title) { choice in
-                        Button("Send \(choice.title)") { send(at: choice.date) }
-                    }
-                    Divider()
-                    Button("Send Later…") {
-                        sendAt = max(sendAt, Date.now.addingTimeInterval(3600))
-                        scheduling = true
-                    }
-                } label: {
-                    Label("Send Later", systemImage: "clock")
-                }
-                .help(mayWrite ? "Send Later" : "You can read this shared mailbox, but not send from it")
-                .disabled(!canSend)
-            }
             ToolbarItemGroup(placement: .primaryAction) {
                 if store.hasWren(draft) { wrenOptions }
                 savedReplies
+                Button { showsFormatBar.toggle() } label: {
+                    Label(showsFormatBar ? "Hide Formatting" : "Show Formatting", systemImage: "textformat")
+                }
+                .help(showsFormatBar ? "Hide Formatting" : "Show Formatting")
                 Button { openFilePanel(pictures: false) } label: { Label("Attach", systemImage: "paperclip") }
                     .help("Attach Files (⇧⌘A)")
                     .keyboardShortcut("a", modifiers: [.command, .shift])
@@ -177,6 +162,8 @@ struct ComposeView: View {
                     .help("Insert Picture")
                 Button { discard() } label: { Label("Delete Draft", systemImage: "trash") }
                     .help("Delete Draft")
+                sendLater
+                sendButton
             }
         }
         .fileImporter(isPresented: $picking, allowedContentTypes: pickable, allowsMultipleSelection: true) { picked($0) }
@@ -374,6 +361,35 @@ struct ComposeView: View {
         }
     }
 
+    private var sendLater: some View {
+        Menu {
+            ForEach(SnoozeTime.sendLaterChoices(), id: \.title) { choice in
+                Button("Send \(choice.title)") { send(at: choice.date) }
+            }
+            Divider()
+            Button("Send Later…") {
+                sendAt = max(sendAt, Date.now.addingTimeInterval(3600))
+                scheduling = true
+            }
+        } label: {
+            Label("Send Later", systemImage: "clock")
+        }
+        .help(mayWrite ? "Send Later" : "You can read this shared mailbox, but not send from it")
+        .disabled(!canSend)
+    }
+
+    private var sendButton: some View {
+        Button {
+            send(at: nil)
+        } label: {
+            if busy { ProgressView().controlSize(.small) } else { Label("Send", systemImage: "paperplane.fill") }
+        }
+        .help(mayWrite ? "Send (⇧⌘D)" : "You can read this shared mailbox, but not send from it")
+        .keyboardShortcut("d", modifiers: [.command, .shift])
+        .disabled(!canSend)
+        .modifier(ProminentSend())
+    }
+
     private func row<Content: View>(_ label: String, @ViewBuilder content: () -> Content) -> some View {
         HStack(spacing: 8) {
             Text(label)
@@ -398,9 +414,10 @@ struct ComposeView: View {
         }()
         let suggesting = focus == field && !suggestions.isEmpty
         return row(label) {
-            TextField(String(label.dropLast()), text: text)
+            TextField("", text: text)
                 .textFieldStyle(.plain)
                 .labelsHidden()
+                .accessibilityLabel(String(label.dropLast()))
                 .focused($focus, equals: field)
                 .onKeyPress(.downArrow) { pick(suggestion + 1) }
                 .onKeyPress(.upArrow) { pick(suggestion - 1) }
@@ -420,6 +437,9 @@ struct ComposeView: View {
                 Button("Bcc") { showBcc = true; focus = .bcc }
                     .buttonStyle(.borderless)
                     .help("Add a Bcc field")
+            }
+            if field == .to || field == .cc {
+                ContactsButton(draft: draft, text: text)
             }
         }
         // The suggestions hang below the field (lined up with it, past the label), over the rows after it.
@@ -505,7 +525,7 @@ struct ComposeView: View {
         }
     }
 
-    /// The text, showing the draft's pictures, and Edit → Insert Picture… for this window.
+    /// The text, showing the draft's pictures, and Format → Insert Picture… for this window.
     private var messageText: some View {
         RichEditor(
             html: draft.html ?? Draft.html(fromText: draft.body), startFocused: !draft.to.isEmpty, controller: editor, state: $format,
@@ -514,6 +534,11 @@ struct ComposeView: View {
         )
         .id(editorVersion)
         .focusedSceneValue(\.insertPicture, pictureCommand)
+        .focusedSceneValue(\.composeFormat, formatCommand)
+    }
+
+    private var formatCommand: ComposeFormat {
+        ComposeFormat(editor: editor, showsBar: showsFormatBar, canFormat: !busy && !usesPGP) { showsFormatBar.toggle() }
     }
 
     private var pictureCommand: InsertPicture? {
@@ -739,7 +764,18 @@ struct ComposeView: View {
     }
 }
 
-/// Edit → Insert Picture…, for the message window in front.
+/// The Send button stands out: Liquid Glass where there is any.
+struct ProminentSend: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(macOS 26, *) {
+            content.buttonStyle(.glassProminent)
+        } else {
+            content.buttonStyle(.borderedProminent)
+        }
+    }
+}
+
+/// Format → Insert Picture…, for the message window in front.
 struct InsertPicture {
     let run: () -> Void
 }
@@ -748,7 +784,7 @@ extension FocusedValues {
     @Entry var insertPicture: InsertPicture?
 }
 
-/// Edit → Insert Picture…: pictures from a file panel, into the text of the message in front.
+/// Format → Insert Picture…: pictures from a file panel, into the text of the message in front.
 struct InsertPictureCommand: View {
     @FocusedValue(\.insertPicture) private var insertPicture
 

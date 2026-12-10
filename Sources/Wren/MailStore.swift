@@ -2048,6 +2048,12 @@ final class MailStore {
         return Array(found.filter { emails.insert($0.email.lowercased()).inserted }.prefix(8))
     }
 
+    /// The saved contacts on the draft's server, for the contacts button in a To or Cc field.
+    func savedContacts(for draft: Draft) async -> [ContactEntry] {
+        guard let login = login(of: draft), let personal = login.personal, personal.capabilities.contains(Capability.contacts) else { return [] }
+        return ((try? await login.client.savedContacts(account: personal.id)) ?? []).filter { !$0.email.isEmpty }
+    }
+
     // MARK: Settings
 
     /// Settings → General → Notifications.
