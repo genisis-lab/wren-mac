@@ -166,7 +166,7 @@ struct Demo: ViewModifier {
             await shoot("10-all-inboxes", in: dir)
         }
 
-        for tab in ["general", "account", "signatures", "vacation", "viewing", "encryption", "replies", "filters", "aliases"] {
+        for tab in ["general", "account", "junk", "fonts", "viewing", "composing", "signatures", "filters", "aliases", "vacation", "encryption"] {
             UserDefaults.standard.set(tab, forKey: "settingsTab")
             openSettings()
             await wait(2)

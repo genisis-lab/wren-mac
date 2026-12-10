@@ -2,7 +2,7 @@ import Foundation
 import WrenKit
 
 /// What the message list looks like and how it's ordered: the @AppStorage keys and their defaults, shared by the
-/// list, the View menu (ListViewCommands) and, later, Settings.
+/// list, the View menu (ListViewCommands) and Settings → Viewing.
 enum ListPrefs {
     /// A picture before each row (View → Show Sender Pictures).
     static let showPicturesKey = "listShowPictures"
