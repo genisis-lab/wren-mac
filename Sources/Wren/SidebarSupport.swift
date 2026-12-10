@@ -144,9 +144,6 @@ struct SidebarStatusLine: View {
             let server = failing.client.server.host ?? failing.username
             return Status(text: "Can’t connect to \(server)", canRefresh: true)
         }
-        if store.refreshing {
-            return Status(text: "Checking for mail…", canRefresh: false)
-        }
         guard let updated = store.lastUpdated else { return nil }
         return Status(text: "Updated \(Self.ago(updated, now: now))", canRefresh: true)
     }

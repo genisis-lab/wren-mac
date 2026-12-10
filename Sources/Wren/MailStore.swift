@@ -235,8 +235,6 @@ final class MailStore {
     @ObservationIgnored private let network = NWPathMonitor()
     /// Whether the network is reachable (nil until the monitor first reports); the sidebar's status line shows it.
     private(set) var online: Bool?
-    /// A reload of the mailboxes is running, for the sidebar's status line.
-    private(set) var refreshing = false
     /// When the mailboxes were last loaded without a problem.
     private(set) var lastUpdated: Date?
     @ObservationIgnored private var lastReconnect = Date.distantPast
@@ -550,10 +548,8 @@ final class MailStore {
                 }
                 reloadsDone = upTo
                 reloading = nil
-                refreshing = false
             }
             reloading = task
-            refreshing = true
             await task.value
         }
     }
