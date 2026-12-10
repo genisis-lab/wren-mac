@@ -21,7 +21,7 @@ struct ReaderPane: View {
             await store.open(store.selectedThreads.count == 1 ? store.selectedThreads.first : nil)
         }
         .focusedSceneValue(\.printable, store.selectedThreads.count == 1 && !store.thread.isEmpty ? Printable(emails: store.thread) : nil)
-        .toolbar { actions }
+        .toolbar(id: "mail") { actions }
     }
 
     /// How many conversations are selected: after "Select all", every one the list finds.
@@ -36,12 +36,74 @@ struct ReaderPane: View {
         Task { await action(store, ids) }
     }
 
+    /// The reader's toolbar, grouped as in Mail (reply, file, move, mark, snooze), and customizable from View →
+    /// Customize Toolbar… or the toolbar's own menu. Each group is one toolbar item (one capsule on macOS 26), which
+    /// moves to the toolbar's » menu as a whole when the window is narrow.
     @ToolbarContentBuilder
-    private var actions: some ToolbarContent {
+    private var actions: some CustomizableToolbarContent {
+        ToolbarItem(id: "respond") { RespondGroup(compose: compose) }
+        ToolbarItem(id: "file") { FileGroup(act: act) }
+        ToolbarItem(id: "move") { MoveButton(ids: store.selectedThreads) }
+        ToolbarItem(id: "mark") { MarkGroup(act: act) }
+        ToolbarItem(id: "snooze") { SnoozeButton() }
+        // Off until added from Customize Toolbar….
+        ToolbarItem(id: "read") { ReadButton(act: act) }
+            .defaultCustomization(.hidden)
+        ToolbarItem(id: "getMail") {
+            Button { Task { await store.refresh() } } label: { Label("Get New Mail", systemImage: "envelope.arrow.triangle.branch") }
+                .help("Get New Mail")
+        }
+        .defaultCustomization(.hidden)
+        // Last, so it sits by the search field at the toolbar's end.
+        ToolbarItem(id: "searchOptions") { SearchOptionsButton() }
+    }
+}
+
+/// Buttons that make one toolbar group. Not a ControlGroup: when the toolbar is short of room, macOS 26 folds a
+/// ControlGroup into a menu it draws as an empty capsule.
+private struct ToolbarCluster<Content: View>: View {
+    let title: String
+    let content: Content
+
+    init(_ title: String, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.content = content()
+    }
+
+    var body: some View {
+        HStack(spacing: 0) { content }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(title)
+    }
+}
+
+/// Reply, Reply All and Forward.
+private struct RespondGroup: View {
+    let compose: (Draft?) -> Void
+    @Environment(MailStore.self) private var store
+
+    var body: some View {
+        ToolbarCluster("Reply") {
+            Button { compose(store.replyDraft(all: false)) } label: { Label("Reply", systemImage: "arrowshape.turn.up.left") }
+                .help("Reply")
+            Button { compose(store.replyDraft(all: true)) } label: { Label("Reply All", systemImage: "arrowshape.turn.up.left.2") }
+                .help("Reply All")
+            Button { compose(store.forwardDraft()) } label: { Label("Forward", systemImage: "arrowshape.turn.up.right") }
+                .help("Forward")
+        }
+        .disabled(!store.canReply)
+    }
+}
+
+/// Archive (or Move to Inbox in Archive, Trash and Snoozed), Trash and Junk.
+private struct FileGroup: View {
+    let act: (@escaping (MailStore, Set<String>) async -> Void) -> Void
+    @Environment(MailStore.self) private var store
+
+    var body: some View {
         let role = store.currentRole ?? ""
         let none = store.selectedThreads.isEmpty
-        ToolbarItemGroup {
-            // In Archive, Trash and Snoozed the first button takes mail back to the Inbox instead.
+        ToolbarCluster("Archive, Trash and Junk") {
             if store.canMoveToInbox {
                 Button { act { await $0.moveToInbox($1) } } label: { Label("Move to Inbox", systemImage: "tray.and.arrow.down") }
                     .help("Move to Inbox")
@@ -54,51 +116,119 @@ struct ReaderPane: View {
             Button { act { await $0.trash($1) } } label: { Label(store.deletesForever ? "Delete Forever" : "Trash", systemImage: "trash") }
                 .help(store.deletesForever ? "Delete Forever" : "Move to Trash")
                 .disabled(none || role == "scheduled")
-            Button { act { await $0.junk($1) } } label: { Label(role == "junk" ? "Not Junk" : "Junk", systemImage: role == "junk" ? "tray.and.arrow.up" : "xmark.bin") }
-                .help(role == "junk" ? "Not Junk" : "Move to Junk")
-                .disabled(none || ["drafts", "sent", "scheduled"].contains(role))
+            Button { act { await $0.junk($1) } } label: {
+                Label(role == "junk" ? "Not Junk" : "Junk", systemImage: role == "junk" ? "tray.and.arrow.up" : "xmark.bin")
+            }
+            .help(role == "junk" ? "Not Junk" : "Move to Junk")
+            .disabled(none || ["drafts", "sent", "scheduled"].contains(role))
         }
-        ToolbarItemGroup {
-            Button { compose(store.replyDraft(all: false)) } label: { Label("Reply", systemImage: "arrowshape.turn.up.left") }
-                .help("Reply")
-                .disabled(!store.canReply)
-            Button { compose(store.replyDraft(all: true)) } label: { Label("Reply All", systemImage: "arrowshape.turn.up.left.2") }
-                .help("Reply All")
-                .disabled(!store.canReply)
-            Button { compose(store.forwardDraft()) } label: { Label("Forward", systemImage: "arrowshape.turn.up.right") }
-                .help("Forward")
-                .disabled(!store.canReply)
-        }
-        ToolbarItemGroup {
-            let starred = store.selectionIsStarred
+    }
+}
+
+/// Star and Important.
+private struct MarkGroup: View {
+    let act: (@escaping (MailStore, Set<String>) async -> Void) -> Void
+    @Environment(MailStore.self) private var store
+
+    var body: some View {
+        let starred = store.selectionIsStarred
+        let important = store.selectionIsImportant
+        ToolbarCluster("Star and Important") {
             Button { act { await $0.toggleStar($1) } } label: { Label(starred ? "Remove Star" : "Add Star", systemImage: starred ? "star.slash" : "star") }
                 .help(starred ? "Remove Star" : "Add Star")
-                .disabled(none)
-            let important = store.selectionIsImportant
             Button { act { await $0.toggleImportant($1) } } label: {
                 Label(important ? "Mark as Not Important" : "Mark as Important", systemImage: important ? "flag.slash" : "flag")
             }
             .help(important ? "Mark as Not Important" : "Mark as Important")
-            .disabled(none)
-            Menu {
-                SnoozeChoices(store: store, ids: store.selectedThreads)
-            } label: {
-                Label("Snooze", systemImage: "moon.zzz")
-            }
-            .help("Snooze")
-            .disabled(none || !store.canSnooze(store.selectedThreads))
         }
-        // Last, so it sits by the search field at the toolbar's end.
-        ToolbarItem { SearchOptionsButton() }
+        .disabled(store.selectedThreads.isEmpty)
+    }
+}
+
+private struct SnoozeButton: View {
+    @Environment(MailStore.self) private var store
+
+    var body: some View {
+        Menu {
+            SnoozeChoices(store: store, ids: store.selectedThreads)
+        } label: {
+            Label("Snooze", systemImage: "moon.zzz")
+        }
+        .help("Snooze")
+        .disabled(store.selectedThreads.isEmpty || !store.canSnooze(store.selectedThreads))
+    }
+}
+
+/// Mark as Read or Unread, whichever the selection isn't all of yet.
+private struct ReadButton: View {
+    let act: (@escaping (MailStore, Set<String>) async -> Void) -> Void
+    @Environment(MailStore.self) private var store
+
+    var body: some View {
+        let unread = store.selectionHasUnread
+        Button { act { await $0.setRead($1, unread) } } label: {
+            Label(unread ? "Mark as Read" : "Mark as Unread", systemImage: unread ? "envelope.open" : "envelope.badge")
+        }
+        .help(unread ? "Mark as Read" : "Mark as Unread")
+        .disabled(store.selectedThreads.isEmpty)
+    }
+}
+
+/// Move to: the folders the conversations can go to, then the account's labels, as Mail's Move button.
+struct MoveButton: View {
+    let ids: Set<String>
+    @Environment(MailStore.self) private var store
+
+    var body: some View {
+        Menu {
+            MoveMenuItems(ids: ids)
+        } label: {
+            Label("Move to", systemImage: "folder")
+        }
+        .help("Move to")
+        .disabled(ids.isEmpty || (store.moveTargets.isEmpty && !store.offersMoveToInbox))
+    }
+}
+
+/// The folders and labels of Move to, shared by the toolbar's Move button.
+struct MoveMenuItems: View {
+    let ids: Set<String>
+    @Environment(MailStore.self) private var store
+
+    var body: some View {
+        if store.offersMoveToInbox && !store.moveTargets.contains("inbox") {
+            Button("Inbox") { Task { await store.moveToInbox(ids) } }
+        }
+        ForEach(store.moveTargets, id: \.self) { target in
+            Button(MailStore.folderName(target)) { Task { await store.move(ids, toFolder: target) } }
+        }
+        if let ref = store.selectedMailbox, ref != .allInboxes, !store.labels(in: ref).isEmpty {
+            Divider()
+            Section("Labels") {
+                ForEach(store.labels(in: ref)) { label in
+                    Toggle(label.name, isOn: Binding(
+                        get: { store.hasLabel(label, ids) },
+                        set: { on in Task { await store.setLabel(label, on, for: ids) } }
+                    ))
+                }
+            }
+        }
     }
 }
 
 /// The conversation open in the reader.
 struct ConversationView: View {
     @Environment(MailStore.self) private var store
+    @State private var previewer = AttachmentPreviewer()
+
+    /// The files of the newest message that has any, for File → Save Attachments… and Quick Look Attachments.
+    private var newestFiles: [BodyPart] {
+        store.thread.last { !$0.files.isEmpty }?.files ?? []
+    }
 
     var body: some View {
         ConversationMessages(thread: store.thread, keepOpen: store.unreadWhenOpened)
+            .modifier(AttachmentTools(files: newestFiles, place: nil, previewer: previewer, store: store, publishes: true))
     }
 }
 
@@ -116,15 +246,15 @@ struct MessageView: View {
     @State private var showSafetyDetails = false
     @State private var senderChoice: SenderChoice?
     @State private var senderNote: String?
+    @State private var hovering = false
+    @State private var previewer = AttachmentPreviewer()
+    @Environment(\.find) private var finding
 
     private var sender: EmailAddress? { email.from?.first }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top, spacing: 8) {
-                header
-                if expanded { messageMenu }
-            }
+            headerRow
 
             if expanded {
                 safetyBlock
@@ -152,6 +282,41 @@ struct MessageView: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text(store.isInTrash(email, in: windowPlace) ? "You can’t undo this." : "The rest of the conversation stays where it is.")
+        }
+    }
+
+    /// The header with its message menu, and the bar that shows on hover.
+    private var headerRow: some View {
+        HStack(alignment: .top, spacing: 8) {
+            header
+            if expanded { messageMenu }
+        }
+        .onHover { hovering = $0 }
+        .overlay(alignment: .topTrailing) { hoverBar }
+        .modifier(AttachmentTools(files: email.files, place: windowPlace, previewer: previewer, store: store))
+    }
+
+    /// Trash, Reply, Reply All and Forward for this message, over its header while the pointer is there.
+    private var hoverBar: some View {
+        let shown = hovering && expanded && !email.isDraft && finding == nil
+        return HoverActions(
+            // The header has its own paperclip menu, so the bar leaves it out.
+            email: email, place: windowPlace, attachments: [], previewer: previewer,
+            trash: { confirmingDelete = true }
+        )
+        .padding(.trailing, 32)
+        .opacity(shown ? 1 : 0)
+        .allowsHitTesting(shown)
+        .animation(.easeInOut(duration: 0.15), value: shown)
+    }
+
+    /// Where the message is, when the list mixes mailboxes.
+    @ViewBuilder
+    private var folderLine: some View {
+        if let label = store.folderLabel(of: email, in: windowPlace) {
+            Label(label, systemImage: "folder")
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
     }
 
@@ -205,10 +370,14 @@ struct MessageView: View {
                         Text("Draft").font(.caption.weight(.medium)).foregroundStyle(.red)
                     }
                     Spacer()
+                    if expanded && !email.files.isEmpty {
+                        AttachmentsMenu(files: email.files, place: windowPlace, previewer: previewer)
+                    }
                     Text(email.receivedAt?.formatted(date: .abbreviated, time: .shortened) ?? "")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
+                folderLine
                 if expanded {
                     // The address itself, not just the name, so a lookalike sender is easy to spot.
                     if let address = sender?.email, address != sender?.displayName {
@@ -252,6 +421,12 @@ struct MessageView: View {
             Button("Reply") { if let d = store.replyDraft(to: email, all: false, in: windowPlace) { openWindow(id: "compose", value: d) } }
             Button("Reply All") { if let d = store.replyDraft(to: email, all: true, in: windowPlace) { openWindow(id: "compose", value: d) } }
             Button("Forward") { if let d = store.forwardDraft(of: email, in: windowPlace) { openWindow(id: "compose", value: d) } }
+            Button("Forward as Attachment") {
+                Task { if let d = await store.forwardAttachedDraft(of: email, in: windowPlace) { openWindow(id: "compose", value: d) } }
+            }
+                .disabled(email.blobId == nil)
+            Button("Add Sender to Contacts") { addSender() }
+                .disabled(!store.canAddSender(of: email, in: windowPlace))
             Divider()
             Button(email.isFlagged ? "Remove Star" : "Add Star") { Task { await store.toggleStar(of: email, in: windowPlace) } }
             Button("Mark Unread from Here") { Task { await store.markUnread(email, in: windowPlace) } }
@@ -275,6 +450,10 @@ struct MessageView: View {
         .menuIndicator(.hidden)
         .fixedSize()
         .accessibilityLabel("Message actions")
+    }
+
+    private func addSender() {
+        Task { senderNote = await store.addSenderToContacts(of: email, in: windowPlace).note }
     }
 
     /// The question before one message is deleted: in the Trash for good, elsewhere into the Trash.
@@ -468,7 +647,11 @@ private struct HTMLMessageBody: View {
     @Environment(\.find) private var find
     @Environment(\.colorScheme) private var colorScheme
     @AppStorage(ReaderTextSize.key) private var textSize = 1.0
+    @AppStorage("darkAllMessages") private var darkAll = false
     @State private var height: CGFloat = 80
+    /// What Settings → Fonts & Colors adds to the page, as last used (see `WebFonts`).
+    @State private var fontCSS = WebFonts.css()
+    @State private var quoteCSS = WebFonts.quoteCSS
     /// Where Find's current match is, from the top of the message.
     @State private var matchY: CGFloat = 0
     @State private var showQuotes = false
@@ -478,7 +661,7 @@ private struct HTMLMessageBody: View {
 
     private var dark: Bool { colorScheme == .dark }
     /// Designed mail keeps its white paper; in dark mode other mail goes dark, unless switched.
-    private var paper: Bool { dark ? paperChoice ?? designed : designed }
+    private var paper: Bool { dark ? paperChoice ?? (designed && !darkAll) : designed }
     private var look: MessageWebView.Look { paper ? .paper : dark ? .dark : .light }
 
     var body: some View {
@@ -491,6 +674,11 @@ private struct HTMLMessageBody: View {
                 }
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
+            let fonts = WebFonts.css(), quotes = WebFonts.quoteCSS
+            if fonts != fontCSS { fontCSS = fonts }
+            if quotes != quoteCSS { quoteCSS = quotes }
+        }
         .alert("Check this link", isPresented: Binding(get: { suspect != nil }, set: { if !$0 { suspect = nil } }), presenting: suspect) { link in
             Button("Cancel", role: .cancel) {}
             Button("Open Link") { open(link.url) }
@@ -502,13 +690,13 @@ private struct HTMLMessageBody: View {
     private var page: some View {
         MessageWebView(
             html: html, allowRemote: allowRemote, imageOrigin: imageOrigin, inline: email.attachments ?? [],
-            download: { [store, windowPlace] in try await store.download($0, in: windowPlace) }, openLink: open, height: $height,
+            download: { [store, windowPlace] in try await store.download($0, in: windowPlace) }, emailId: email.id, openLink: open, height: $height,
             zoom: textSize, find: find?.query ?? "", findCurrent: find?.current,
             onFound: { [find] count, y in
                 if let y { matchY = y }
                 find?.report(count, y != nil)
             },
-            look: look, showQuotes: showQuotes,
+            look: look, showQuotes: showQuotes, fontCSS: fontCSS, quoteCSS: look == .dark ? WebFonts.quoteCSS(dark: true) : quoteCSS,
             checkLink: { shows, url in suspect = SuspectLink(shows: shows, url: url) }
         )
         .frame(height: height)
@@ -535,14 +723,17 @@ private struct PlainMessageBody: View {
     @Environment(\.find) private var find
     @AppStorage(ReaderTextSize.key) private var textSize = 1.0
     @State private var showQuotes = false
+    /// The Fonts & Colors settings as last drawn, so a change draws the message again.
+    @State private var fontSignature = AppFonts.plainSignature
 
     var body: some View {
+        let _ = fontSignature
         let trimmed = Quotes.trimmed(email.text)
         // Find looks through all of it, so the quotes show while it does.
         let text = (showQuotes || find != nil) ? email.text : (trimmed ?? email.text)
         VStack(alignment: .leading, spacing: 8) {
             Text(linked(text, marking: find))
-                .font(.system(size: NSFont.systemFontSize * textSize))
+                .font(AppFonts.plainMessage(scale: textSize))
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .environment(\.openURL, OpenURLAction { url in
@@ -554,6 +745,10 @@ private struct PlainMessageBody: View {
                     find.report(FindRequest.ranges(of: find.query, in: email.text).count, find.current != nil)
                 }
             if trimmed != nil { TrimmedToggle(shown: $showQuotes) }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
+            let now = AppFonts.plainSignature
+            if now != fontSignature { fontSignature = now }
         }
         // Find scrolls here: the top of the message holding the current match.
         .overlay(alignment: .topLeading) {
@@ -569,6 +764,7 @@ private struct PlainMessageBody: View {
 
     private func linked(_ text: String, marking find: FindRequest?) -> AttributedString {
         var s = AttributedString(text)
+        QuoteColors.color(&s, from: text)
         if let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) {
             for match in detector.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
                 if let url = match.url, let range = Range(match.range, in: s) { s[range].link = url }

@@ -154,8 +154,10 @@ final class MailStore {
     private(set) var selectingAll = false
     /// "Delete Forever" was asked for every conversation the list finds, not only the loaded ones.
     private(set) var deletingAll = false
-    /// Only conversations with unread mail (until another mailbox is chosen).
-    private(set) var unreadOnly = false
+    /// The one condition the list is narrowed to (until another mailbox is chosen).
+    private(set) var listFilter = ListFilter.none
+    /// Only conversations with unread mail.
+    var unreadOnly: Bool { listFilter == .unread }
     /// The Inbox tab shown while the Inbox has tabs (see MailStore+InboxTabs); kept for the session.
     var inboxTab = InboxTab.primary
     /// How many conversations each tab has unread, as of the last load.
@@ -231,7 +233,10 @@ final class MailStore {
     @ObservationIgnored private var reloadsDone = 0
     /// Watches for the network coming back, to reconnect at once rather than when the old connection times out.
     @ObservationIgnored private let network = NWPathMonitor()
-    @ObservationIgnored private var online: Bool?
+    /// Whether the network is reachable (nil until the monitor first reports); the sidebar's status line shows it.
+    private(set) var online: Bool?
+    /// When the mailboxes were last loaded without a problem.
+    private(set) var lastUpdated: Date?
     @ObservationIgnored private var lastReconnect = Date.distantPast
 
     init() {
@@ -564,6 +569,7 @@ final class MailStore {
                 guard self.login(login.id) === login else { continue }
                 login.cache.state = .init(accounts: login.accounts, mailboxes: login.mailboxes, identities: login.identities)
                 login.problem = nil
+                lastUpdated = .now
             } catch {
                 login.problem = error.localizedDescription
             }
@@ -697,7 +703,7 @@ final class MailStore {
         total = 0
         limit = 50
         rowPlaces = [:]
-        unreadOnly = false
+        listFilter = .none
         if let ref = selectedMailbox, ref != .allInboxes, inboxFilter(for: ref).category == nil, let cached = login(ref.login)?.cache.list(account: ref.account, mailbox: ref.mailbox) {
             conversations = withQueued(cached.conversations, in: ref)
             total = cached.total
@@ -719,10 +725,46 @@ final class MailStore {
 
     /// Show only unread mail, or everything again.
     func toggleUnreadOnly() async {
-        unreadOnly.toggle()
+        await setListFilter(listFilter == .unread ? .none : .unread)
+    }
+
+    /// Narrow the list to unread, starred, sent to me or with attachments mail, or show everything again.
+    func setListFilter(_ filter: ListFilter) async {
+        guard filter != listFilter else { return }
+        listFilter = filter
         selectingAll = false
         limit = 50
         await loadList()
+    }
+
+    /// Sort the list by another property, or the other way round (kept in the preferences the View menu shows).
+    func setListSort(_ sort: ListSort, newestFirst: Bool) async {
+        UserDefaults.standard.set(sort.rawValue, forKey: ListPrefs.sortKey)
+        UserDefaults.standard.set(newestFirst, forKey: ListPrefs.newestFirstKey)
+        selectingAll = false
+        limit = 50
+        listEpoch += 1
+        await loadList()
+    }
+
+    /// Whether `a` comes before `b` in the list's sort, for rows that come from more than one query. Mail's size
+    /// isn't loaded with a row, so a list sorted by it merges by date.
+    private func comesBefore(_ a: Conversation, _ b: Conversation, by sort: ListSort, newestFirst: Bool) -> Bool {
+        func name(_ c: Conversation) -> String { (c.email.from?.first?.displayName ?? "").lowercased() }
+        func date(_ c: Conversation) -> Date { c.email.receivedAt ?? .distantPast }
+        switch sort {
+        case .from where name(a) != name(b):
+            return newestFirst ? name(a) < name(b) : name(a) > name(b)
+        case .subject where (a.email.subject ?? "").lowercased() != (b.email.subject ?? "").lowercased():
+            let x = (a.email.subject ?? "").lowercased()
+            let y = (b.email.subject ?? "").lowercased()
+            return newestFirst ? x < y : x > y
+        case .date, .size:
+            if date(a) != date(b) { return newestFirst ? date(a) > date(b) : date(a) < date(b) }
+            return false
+        default:
+            return date(a) > date(b)
+        }
     }
 
     func loadList() async {
@@ -730,6 +772,10 @@ final class MailStore {
         listGeneration += 1
         let generation = listGeneration
         let unreadOnly = self.unreadOnly
+        let filter = listFilter
+        let sort = ListPrefs.sort
+        let newestFirst = ListPrefs.newestFirst
+        let defaultOrder = sort == .date && newestFirst
         isLoading = true
         defer { if generation == listGeneration { isLoading = false } }
         var rows: [(conversation: Conversation, place: MailboxRef)] = []
@@ -759,21 +805,22 @@ final class MailStore {
             do {
                 let page = try await login.client.conversations(
                     account: query.account, mailbox: query.place?.mailbox, excluding: query.excluding, keyword: query.keyword,
-                    search: query.search, unreadOnly: unreadOnly, category: query.category, nudged: query.nudged, limit: limit
+                    search: query.search, unreadOnly: unreadOnly, category: query.category, nudged: query.nudged,
+                    extra: filter.conditions(addresses: ownAddresses(query)), sort: sort.comparators(newestFirst: newestFirst), limit: limit
                 )
                 guard self.login(login.id) === login else { continue }
                 // Searching all mail and in a view, each row lives in the folder its message is in.
                 rows += page.list.map { ($0, query.place ?? folderPlace(of: $0.email, login: login, account: query.account)) }
                 total += page.total
                 loaded = true
-                if let place = query.place, !searching, !unreadOnly, query.category == nil {
+                if let place = query.place, !searching, filter == .none, defaultOrder, query.category == nil {
                     login.cache.saveList(.init(conversations: page.list, total: page.total), account: place.account, mailbox: place.mailbox)
                     Spotlight.index(page.list, in: place)
                 }
             } catch {
                 login.problem = error.localizedDescription
                 // Offline: the list from last time.
-                if let place = query.place, !searching, !unreadOnly, query.category == nil, let cached = login.cache.list(account: place.account, mailbox: place.mailbox) {
+                if let place = query.place, !searching, filter == .none, query.category == nil, let cached = login.cache.list(account: place.account, mailbox: place.mailbox) {
                     rows += withQueued(cached.conversations, in: place).map { ($0, place) }
                     total += cached.total
                     loaded = true
@@ -783,17 +830,17 @@ final class MailStore {
         // A newer load (another mailbox, a longer search) has started since, or nothing could be loaded at all.
         guard generation == listGeneration, loaded else { return }
         if ref == .allInboxes || everywhere {
-            rows.sort { ($0.conversation.email.receivedAt ?? .distantPast) > ($1.conversation.email.receivedAt ?? .distantPast) }
+            rows.sort { comesBefore($0.conversation, $1.conversation, by: sort, newestFirst: newestFirst) }
         }
         rows = Array(rows.prefix(limit))
-        if unreadOnly {
+        if filter == .unread {
             // What's selected stays in the list once reading it has marked it read, as in Mail.
             let listed = Set(rows.map(\.conversation.id))
             let kept = conversations.filter { selectedThreads.contains($0.id) && !listed.contains($0.id) }
             for row in kept {
                 if let place = place(of: row.id) { rows.append((row, place)) }
             }
-            if !kept.isEmpty { rows.sort { ($0.conversation.email.receivedAt ?? .distantPast) > ($1.conversation.email.receivedAt ?? .distantPast) } }
+            if !kept.isEmpty { rows.sort { comesBefore($0.conversation, $1.conversation, by: sort, newestFirst: newestFirst) } }
         }
         // Rows arriving in an empty list: nothing on screen to keep in place.
         if conversations.isEmpty, !rows.isEmpty { listEpoch += 1 }
@@ -823,9 +870,14 @@ final class MailStore {
         var category: String?
         var nudged = false
 
-        func filter(unreadOnly: Bool) -> JSON {
-            JMAPClient.listFilter(mailbox: place?.mailbox, excluding: excluding, keyword: keyword, unreadOnly: unreadOnly, search: search, category: category, nudged: nudged)
+        func filter(unreadOnly: Bool, extra: [JSON] = []) -> JSON {
+            JMAPClient.listFilter(mailbox: place?.mailbox, excluding: excluding, keyword: keyword, unreadOnly: unreadOnly, search: search, category: category, nudged: nudged, extra: extra)
         }
+    }
+
+    /// The addresses of an account's own identities (for the Sent to Me filter).
+    private func ownAddresses(_ query: ListQuery) -> [String] {
+        (query.login.identities[query.account] ?? []).map(\.email)
     }
 
     /// The list's queries, one for each account it shows (none for Scheduled, which isn't a search). The search is
@@ -904,8 +956,26 @@ final class MailStore {
         guard threadId == id else { return }
         let unread = thread.filter(\.isUnread)
         unreadWhenOpened.formUnion(unread.map(\.id))
-        if !unread.isEmpty { await markRead(unread) }
+        if unread.isEmpty { return }
+        switch Self.markReadWhen {
+        case "never":
+            return
+        case "delay":
+            try? await Task.sleep(for: .seconds(3))
+            // Closed or changed during the wait: stays unread.
+            guard threadId == id else { return }
+            await markRead(thread.filter(\.isUnread))
+        default:
+            await markRead(unread)
+        }
     }
+
+    /// Settings → Viewing → Mark messages as read: "open" (default), "delay" or "never".
+    static var markReadWhen: String { UserDefaults.standard.string(forKey: "markReadWhen") ?? "open" }
+    /// Settings → Viewing: select the next row after archiving or deleting.
+    static var selectsNextAfterRemove: Bool { UserDefaults.standard.object(forKey: "selectNextAfterRemove") as? Bool ?? true }
+    /// Settings → Viewing: "trash" (default) or "archive".
+    static var deleteGoesTo: String { UserDefaults.standard.string(forKey: "deleteGoesTo") ?? "trash" }
 
     private func loadThread(_ id: String) async {
         guard let place = threadPlace, let login = login(place.login) else { return }
@@ -1148,10 +1218,16 @@ final class MailStore {
 
     /// To the Trash; in the Trash, delete for good after asking.
     func trash(_ ids: Set<String>, in place: MailboxRef? = nil) async {
+        let toArchive = Self.deleteGoesTo == "archive"
         // From a conversation window, never from the Trash itself (it has no Delete Forever).
-        if let place { return await move(ids, in: place, to: "trash", actionName: "Move to Trash") }
+        if let place {
+            let role = mailbox(place)?.role
+            if toArchive, role != "archive", role != "trash", role != "scheduled" { return await archive(ids, in: place) }
+            return await move(ids, in: place, to: "trash", actionName: "Move to Trash")
+        }
         // Mail waiting to go out is stopped, not moved.
         guard selectedView != .scheduled else { return }
+        if toArchive, !deletesForever, currentRole != "archive" { return await archive(ids) }
         if deletesForever {
             deletingAll = isAll(ids)
             confirmingDelete = ids
@@ -1172,6 +1248,9 @@ final class MailStore {
     func moveToInbox(_ ids: Set<String>) async {
         await move(ids, to: "inbox", actionName: "Move to Inbox")
     }
+
+    /// The folder last chosen in Move to, for Message → Move Again.
+    var lastMoveFolder: String?
 
     /// The folders conversations can be moved to from Move to: Inbox, Archive, Junk and Trash, less the one they're in.
     /// Drafts and Sent keep their own (Trash only); mail in Scheduled isn't moved, only stopped.
@@ -1197,8 +1276,9 @@ final class MailStore {
         }
     }
 
-    /// To a folder chosen in Move to.
+    /// To a folder chosen in Move to. Message → Move Again repeats the last one.
     func move(_ ids: Set<String>, toFolder role: String) async {
+        lastMoveFolder = role
         if role == "trash" { return await trash(ids) }
         await move(ids, to: role, actionName: "Move to \(Self.folderName(role))")
     }
@@ -1380,6 +1460,11 @@ final class MailStore {
     var selectionIsStarred: Bool {
         let rows = conversations.filter { selectedThreads.contains($0.id) }
         return !rows.isEmpty && rows.allSatisfy { isStarred($0) }
+    }
+
+    /// Whether any selected conversation has unread mail (so the toolbar's read button reads Mark as Read).
+    var selectionHasUnread: Bool {
+        conversations.contains { selectedThreads.contains($0.id) && isUnread($0) }
     }
 
     /// Whether every selected conversation is important (so Mark as Important reads Mark as Not Important).
@@ -1577,7 +1662,7 @@ final class MailStore {
         withAnimation(Self.motion) { conversations.removeAll { ids.contains($0.id) } }
         total = max(0, total - ids.count)
         selectedThreads.subtract(ids)
-        if selectedThreads.isEmpty, let next { selectedThreads = [next] }
+        if selectedThreads.isEmpty, Self.selectsNextAfterRemove, let next { selectedThreads = [next] }
     }
 
     /// A critically damped spring, or none when Reduce Motion is on.
@@ -1631,11 +1716,13 @@ final class MailStore {
         var mailbox: MailboxRef?
         var search: String
         var scope: SearchScope
-        var unreadOnly: Bool
+        var filter: ListFilter
+        var sort: String
+        var newestFirst: Bool
         var tab: InboxTab?
     }
 
-    private var listKey: ListKey { ListKey(mailbox: selectedMailbox, search: search, scope: searchScope, unreadOnly: unreadOnly, tab: shownInboxTab) }
+    private var listKey: ListKey { ListKey(mailbox: selectedMailbox, search: search, scope: searchScope, filter: listFilter, sort: ListPrefs.sort.rawValue, newestFirst: ListPrefs.newestFirst, tab: shownInboxTab) }
 
     /// Make a change to every conversation the list finds, not only the loaded ones ("Select all"), on the server:
     /// account by account (only `only`'s, when given), in rounds of 500 messages found by the list's own filter, never
@@ -1644,6 +1731,7 @@ final class MailStore {
         guard let ref = selectedMailbox else { return }
         let whole = wholeConversations
         let unreadOnly = self.unreadOnly
+        let listFilter = self.listFilter
         let queries = listQueries(ref).filter { query in
             let place = MailboxRef(login: query.login.id, account: query.account, mailbox: "")
             if let only, only.login != place.login || only.account != place.account { return false }
@@ -1655,7 +1743,7 @@ final class MailStore {
         for query in queries {
             let place = MailboxRef(login: query.login.id, account: query.account, mailbox: "")
             do {
-                let filter = query.filter(unreadOnly: unreadOnly)
+                let filter = query.filter(unreadOnly: unreadOnly, extra: listFilter.conditions(addresses: ownAddresses(query)))
                 try await query.login.client.changeAll(change, matching: filter, roles: roles(in: place), whole: whole, account: query.account)
             } catch {
                 alert = error.localizedDescription
@@ -1676,7 +1764,20 @@ final class MailStore {
         guard let place, let login = login(place.login) else { return nil }
         var d = make(place.account, login.identities[place.account] ?? [])
         d.login = login.id
+        if Self.bccsMyself, let from = (login.identities[place.account] ?? []).first(where: { $0.id == d.identityId }) ?? (login.identities[place.account] ?? []).first {
+            d.addBccIfNew(from.email)
+        }
         return d
+    }
+
+    /// Settings → Composing.
+    static var bccsMyself: Bool { UserDefaults.standard.object(forKey: "alwaysBccMyself") as? Bool ?? false }
+    private static var quotesSelection: Bool { UserDefaults.standard.object(forKey: "quoteSelection") as? Bool ?? true }
+    private static var signatureAboveQuote: Bool { UserDefaults.standard.object(forKey: "signatureAboveQuote") as? Bool ?? true }
+
+    /// What's selected in the reader for this email, when Settings → Composing says to quote it.
+    private func selectedText(of email: Email) -> String? {
+        Self.quotesSelection ? ReaderSelection.shared.text[email.id] : nil
     }
 
     /// New messages come from the account being looked at, or the sign-in chosen in Settings → General, or the first.
@@ -1706,13 +1807,33 @@ final class MailStore {
     func replyDraft(to email: Email? = nil, all: Bool, in place: MailboxRef? = nil) -> Draft? {
         guard let email = email ?? replyTarget else { return nil }
         let signature = signsReplies(place ?? threadPlace)
-        return encrypted(email) { email in draft(in: place ?? threadPlace) { .reply(to: email, all: all, account: $0, identities: $1, signature: signature, defaultFrom: defaultFrom(place ?? threadPlace)) } }
+        return encrypted(email) { email in draft(in: place ?? threadPlace) { .reply(to: email, all: all, account: $0, identities: $1, signature: signature, defaultFrom: defaultFrom(place ?? threadPlace), quoting: selectedText(of: email), signatureAbove: Self.signatureAboveQuote) } }
     }
 
     func forwardDraft(of email: Email? = nil, in place: MailboxRef? = nil) -> Draft? {
         guard let email = email ?? replyTarget else { return nil }
         let signature = signsReplies(place ?? threadPlace)
-        return encrypted(email) { email in draft(in: place ?? threadPlace) { .forward(email, account: $0, identities: $1, signature: signature, defaultFrom: defaultFrom(place ?? threadPlace)) } }
+        return encrypted(email) { email in draft(in: place ?? threadPlace) { .forward(email, account: $0, identities: $1, signature: signature, defaultFrom: defaultFrom(place ?? threadPlace), quoting: selectedText(of: email), signatureAbove: Self.signatureAboveQuote) } }
+    }
+
+    /// A forward carrying the message as an attached .eml, for the message the menu names. Wren attaches only
+    /// uploaded files, so the message is downloaded as it came and uploaded again as the draft's attachment.
+    func forwardAttachedDraft(of email: Email? = nil, in place: MailboxRef? = nil) async -> Draft? {
+        guard let email = email ?? replyTarget, let blobId = email.blobId else { return nil }
+        let at = place ?? threadPlace
+        let signature = signsReplies(at)
+        let from = defaultFrom(at)
+        guard var draft = draft(in: at, { account, identities in
+            Draft.forwardAttached(email, account: account, identities: identities, signature: signature, defaultFrom: from)
+        }) else { return nil }
+        do {
+            let raw = try await download(BodyPart(blobId: blobId, size: 0, name: "message.eml", type: "message/rfc822"), in: at)
+            draft.files = [try await upload(raw, name: Draft.attachedMessageName(email), type: "message/rfc822", for: draft)]
+            return draft
+        } catch {
+            alert = error.localizedDescription
+            return nil
+        }
     }
 
     /// Answering encrypted mail: quoted as it was decrypted (when it was), and encrypted again by default.
@@ -2039,11 +2160,26 @@ final class MailStore {
         return Array(found.filter { emails.insert($0.email.lowercased()).inserted }.prefix(8))
     }
 
+    /// The saved contacts on the draft's server, for the contacts button in a To or Cc field.
+    func savedContacts(for draft: Draft) async -> [ContactEntry] {
+        guard let login = login(of: draft), let personal = login.personal, personal.capabilities.contains(Capability.contacts) else { return [] }
+        return ((try? await login.client.savedContacts(account: personal.id)) ?? []).filter { !$0.email.isEmpty }
+    }
+
     // MARK: Settings
 
     /// Settings → General → Notifications.
     static var notifiesNewMail: Bool { UserDefaults.standard.object(forKey: "notifyNewMail") as? Bool ?? true }
-    static var notificationSound: Bool { UserDefaults.standard.object(forKey: "notificationSound") as? Bool ?? true }
+    /// "none", "default" or the name of a system sound; the old on/off switch decides when this was never chosen.
+    static var newMailSound: String {
+        if let chosen = UserDefaults.standard.string(forKey: "newMailSound") { return chosen }
+        let old = UserDefaults.standard.object(forKey: "notificationSound") as? Bool ?? true
+        return old ? "default" : "none"
+    }
+    /// "inbox", "primary" or "contacts".
+    static var notifyScope: String { UserDefaults.standard.string(forKey: "notifyScope") ?? "inbox" }
+    /// "inboxes" or "none".
+    static var dockBadgeScope: String { UserDefaults.standard.string(forKey: "dockBadgeScope") ?? "inboxes" }
 
     /// A sign-in's Wren settings as they are on the server now, if it shares them with apps.
     func preferences(_ login: Login) async throws -> Preferences? {
@@ -2159,8 +2295,8 @@ final class MailStore {
     var unreadInInboxes: Int { inboxes.compactMap { mailbox($0) }.map(\.unreadThreads).reduce(0, +) }
 
     /// Unread conversations in every sign-in's Inbox: on the Dock icon, and in the widget when there's an App Group for it.
-    private func updateDockBadge() {
-        NSApp.dockTile.badgeLabel = Mailbox.countText(unreadInInboxes)
+    func updateDockBadge() {
+        NSApp.dockTile.badgeLabel = Self.dockBadgeScope == "none" ? nil : Mailbox.countText(unreadInInboxes)
         let mail = UnreadMail(inboxes: inboxes.compactMap { ref in
             guard let login = login(ref.login), let account = login.accounts.first(where: { $0.id == ref.account }) else { return nil }
             return .init(name: account.isPersonal ? login.username : account.name, unread: mailbox(ref)?.unreadThreads ?? 0)
@@ -2214,6 +2350,26 @@ final class MailStore {
         }
     }
 
+    /// Which of the new messages the "New message notifications" setting lets through.
+    private func emailsToNotify(_ fresh: [Email], login: Login, inbox: MailboxRef) async -> [Email] {
+        switch Self.notifyScope {
+        case "primary":
+            guard !fresh.isEmpty, tabsAvailable(in: inbox),
+                  let page = try? await login.client.conversations(account: inbox.account, mailbox: inbox.mailbox, unreadOnly: true, category: InboxTab.primary.rawValue, nudged: false, limit: 20)
+            else { return fresh }
+            let primary = Set(page.list.map(\.email.id))
+            return fresh.filter { primary.contains($0.id) }
+        case "contacts":
+            guard !fresh.isEmpty, let personal = login.personal, personal.capabilities.contains(Capability.contacts),
+                  let saved = try? await login.client.savedContacts(account: personal.id)
+            else { return fresh }
+            let known = Set(saved.filter(\.saved).map { $0.email.lowercased() })
+            return fresh.filter { email in (email.from ?? []).contains { known.contains($0.email.lowercased()) } }
+        default:
+            return fresh
+        }
+    }
+
     /// A notification for each new unread message in a sign-in's Inbox.
     private func notifyNewMail(_ login: Login) async {
         guard let personal = login.personal, let inbox = login.ref(role: "inbox", in: personal.id),
@@ -2232,12 +2388,16 @@ final class MailStore {
         let known = login.announced
         login.announced = (known ?? []).union(unread.map(\.id))
         guard let known, Self.notifiesNewMail else { return }
-        for email in unread where !known.contains(email.id) {
+        let fresh = unread.filter { !known.contains($0.id) }
+        let wanted = await emailsToNotify(fresh, login: login, inbox: inbox)
+        let sound = Self.newMailSound
+        if !wanted.isEmpty, sound != "none", sound != "default" { NSSound(named: NSSound.Name(sound))?.play() }
+        for email in wanted {
             let content = UNMutableNotificationContent()
             content.title = email.from?.first?.displayName ?? "New Message"
             content.subtitle = logins.count > 1 ? "\(login.username) · \(email.subject ?? "")" : email.subject ?? ""
             content.body = email.preview ?? ""
-            content.sound = Self.notificationSound ? .default : nil
+            content.sound = sound == "default" ? .default : nil
             content.categoryIdentifier = Self.newMail.identifier
             content.threadIdentifier = email.threadId
             // Clicking it opens the conversation; its buttons are in notificationAction (both from AppDelegate).

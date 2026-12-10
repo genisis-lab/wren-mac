@@ -22,6 +22,8 @@ struct MessageWebView: NSViewRepresentable {
     var imageOrigin: String? = nil
     let inline: [BodyPart]
     let download: @MainActor (BodyPart) async throws -> Data
+    /// The email shown, so what's selected in it can be quoted in a reply (see `ReaderSelection`).
+    var emailId: String? = nil
     let openLink: (URL) -> Void
     @Binding var height: CGFloat
     /// Text size in the reader (View → Bigger and Smaller), 1 for as sent.
@@ -34,6 +36,10 @@ struct MessageWebView: NSViewRepresentable {
     var look: Look = .paper
     /// Whether the quotes `Quotes.mark` marked show ("•••").
     var showQuotes = false
+    /// What Settings → Fonts & Colors adds to the page: its default fonts, and the colours of quote levels (after
+    /// the look's own). The page loads again when either changes.
+    var fontCSS = ""
+    var quoteCSS = ""
     /// A link whose text names another site, to check before it opens: the site its text names, and where it goes.
     var checkLink: ((_ shows: String, _ url: URL) -> Void)? = nil
 
@@ -49,11 +55,12 @@ struct MessageWebView: NSViewRepresentable {
         config.setURLSchemeHandler(context.coordinator, forURLScheme: "cid")
         // The message's scripts are off; these run in the app's own script world: they colour ordinary mail for dark
         // mode, fit the message to the reader and report its height, mark what Find looks for, and handle links.
-        for source in [Self.darkScript, Self.fitScript, Self.findScript, Self.linkScript] {
+        for source in [Self.darkScript, Self.fitScript, Self.findScript, Self.linkScript, Self.selectionScript] {
             config.userContentController.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: .defaultClient))
         }
         config.userContentController.add(context.coordinator, contentWorld: .defaultClient, name: "height")
         config.userContentController.add(context.coordinator, contentWorld: .defaultClient, name: "link")
+        config.userContentController.add(context.coordinator, contentWorld: .defaultClient, name: "selection")
         let view = MessageWKWebView(frame: .zero, configuration: config)
         view.navigationDelegate = context.coordinator
         view.pageZoom = zoom
@@ -210,6 +217,21 @@ struct MessageWebView: NSViewRepresentable {
     };
     """
 
+    /// What's selected, told to the app a moment after it changes, so a reply can quote just that.
+    private static let selectionScript = #"""
+    (() => {
+      let timer = null;
+      document.addEventListener('selectionchange', () => {
+        clearTimeout(timer);
+        timer = setTimeout(() => webkit.messageHandlers.selection.postMessage(String(window.getSelection())), 150);
+      });
+    })();
+    """#
+
+    static func dismantleNSView(_ view: MessageWKWebView, coordinator: Coordinator) {
+        if let id = coordinator.parent.emailId { ReaderSelection.shared.text[id] = nil }
+    }
+
     /// Links: hovering one shows where it really goes (see `showWhereLinksGo`), and a click comes to Wren with the
     /// link's text, so one whose text names another site is checked before it opens.
     private static let linkScript = #"""
@@ -239,7 +261,7 @@ struct MessageWebView: NSViewRepresentable {
     /// The page around the message. The Content-Security-Policy is what keeps remote content out: email can add
     /// its own policies, but policies only ever add up, so it can't loosen this one. Wren's <html> always carries
     /// its class and look: a stray <html> tag in the mail only adds attributes that aren't there yet.
-    static func document(_ html: String, allowRemote: Bool, look: Look = .paper, showQuotes: Bool = true, imageOrigin: String? = nil) -> String {
+    static func document(_ html: String, allowRemote: Bool, look: Look = .paper, showQuotes: Bool = true, imageOrigin: String? = nil, fontCSS: String = "", quoteCSS: String = "") -> String {
         let remotePolicy: String
         if let imageOrigin {
             // Through the proxy nothing else may be fetched from the sender: not pictures, style sheets, fonts or
@@ -268,11 +290,13 @@ struct MessageWebView: NSViewRepresentable {
         img { max-width: 100%; height: auto; }
         table { max-width: 100%; }
         pre { white-space: pre-wrap; }
+        \(fontCSS)
         blockquote { margin: 0 0 0 4px; padding-left: 12px; border-left: 2px solid #c7c7cc; color: #555; }
         mark.wren-find { background: #ffe45c; color: #000; border-radius: 2px; }
         mark.wren-find.current { background: #ff9f0a; }
         html:not(.wren-show-quotes) [\(Quotes.marker)] { display: none !important; }
         \(colours(look))
+        \(quoteCSS)
         </style></head><body><div id="wren-fit"><div id="wren-message">\(html)</div></div></body></html>
         """
     }
@@ -308,7 +332,7 @@ struct MessageWebView: NSViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, WKNavigationDelegate, WKURLSchemeHandler, WKScriptMessageHandler {
         var parent: MessageWebView
-        private var loaded: (html: String, allowRemote: Bool, look: Look, imageOrigin: String?)?
+        private var loaded: (html: String, allowRemote: Bool, look: Look, imageOrigin: String?, style: String)?
         private var stopped = Set<ObjectIdentifier>()
         /// The page has finished loading, what Find last marked in it, and whether its folded quotes show.
         private var ready = false
@@ -321,19 +345,26 @@ struct MessageWebView: NSViewRepresentable {
 
         /// Load the message, unless it's already showing as asked.
         func load(into view: WKWebView) {
-            if let loaded, loaded.html == parent.html, loaded.allowRemote == parent.allowRemote, loaded.look == parent.look, loaded.imageOrigin == parent.imageOrigin { return }
-            loaded = (parent.html, parent.allowRemote, parent.look, parent.imageOrigin)
+            if let loaded, loaded.html == parent.html, loaded.allowRemote == parent.allowRemote, loaded.look == parent.look, loaded.imageOrigin == parent.imageOrigin, loaded.style == parent.fontCSS + parent.quoteCSS { return }
+            loaded = (parent.html, parent.allowRemote, parent.look, parent.imageOrigin, parent.fontCSS + parent.quoteCSS)
             ready = false
             found = nil
             pageShowsQuotes = parent.quotesShown
             (view as? MessageWKWebView)?.scrollsSideways = false
-            view.loadHTMLString(MessageWebView.document(parent.html, allowRemote: parent.allowRemote, look: parent.look, showQuotes: pageShowsQuotes, imageOrigin: parent.imageOrigin), baseURL: nil)
+            view.loadHTMLString(MessageWebView.document(parent.html, allowRemote: parent.allowRemote, look: parent.look, showQuotes: pageShowsQuotes, imageOrigin: parent.imageOrigin, fontCSS: parent.fontCSS, quoteCSS: parent.quoteCSS), baseURL: nil)
         }
 
         /// The page's height in its own (CSS) pixels; on screen it's that times the zoom.
         private var pageHeight: CGFloat = 0
 
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+            if message.name == "selection" {
+                if let id = parent.emailId {
+                    let picked = (message.body as? String) ?? ""
+                    ReaderSelection.shared.text[id] = picked.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : picked
+                }
+                return
+            }
             if message.name == "link" {
                 if let body = message.body as? [String: Any], let href = body["href"] as? String { clicked(href, text: body["text"] as? String ?? "") }
                 return
@@ -467,4 +498,12 @@ final class MessageWKWebView: WKWebView {
             nextResponder?.scrollWheel(with: event)
         }
     }
+}
+
+
+/// What's selected in each message the reader shows (by email id), for "Include selected text" when replying.
+@MainActor
+final class ReaderSelection {
+    static let shared = ReaderSelection()
+    var text: [String: String] = [:]
 }

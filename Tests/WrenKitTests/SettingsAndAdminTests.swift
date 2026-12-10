@@ -81,6 +81,57 @@ final class SettingsAndAdminTests: XCTestCase {
         XCTAssertTrue(Draft.forward(email, account: "u1", identities: [me]).html?.contains("wren-signature") == true)
     }
 
+    func testRepliesQuoteTheSelectionAndPlaceTheSignature() {
+        let me = Identity(id: "I1", name: "Ada", email: "ada@wren.test", textSignature: "Ada", htmlSignature: "<b>Ada</b>")
+        let email = Email(
+            id: "M1", threadId: "T1", mailboxIds: ["inbox": true], keywords: [:],
+            from: [EmailAddress(name: "Grace", email: "grace@example.com")], to: [EmailAddress(email: "ada@wren.test")],
+            subject: "Lunch?", receivedAt: Date(timeIntervalSince1970: 0),
+            textBody: [BodyPart(partId: "t", size: 5, type: "text/plain")], bodyValues: ["t": BodyValue(value: "Noon? Or one.")]
+        )
+        let picked = Draft.reply(to: email, all: false, account: "u1", identities: [me], quoting: "Or <one>")
+        XCTAssertTrue(picked.body.contains("> Or <one>"))
+        XCTAssertFalse(picked.body.contains("Noon"))
+        XCTAssertTrue(picked.html?.contains("Or &lt;one&gt;") == true)
+        XCTAssertTrue(picked.html?.contains("wren-quote") == true)
+        XCTAssertTrue(picked.html?.contains("wrote:") == true)
+        let all = Draft.reply(to: email, all: false, account: "u1", identities: [me], quoting: "  \n")
+        XCTAssertTrue(all.body.contains("> Noon? Or one."))
+        let fwd = Draft.forward(email, account: "u1", identities: [me], quoting: "one")
+        XCTAssertTrue(fwd.body.hasSuffix("\n\none"))
+        XCTAssertTrue(fwd.html?.contains("wren-forward") == true)
+        XCTAssertFalse(fwd.html?.contains("Noon") == true)
+
+        let above = Draft.reply(to: email, all: false, account: "u1", identities: [me])
+        let below = Draft.reply(to: email, all: false, account: "u1", identities: [me], signatureAbove: false)
+        func range(_ s: String?, _ needle: String) -> Int { (s?.range(of: needle)?.lowerBound.utf16Offset(in: s ?? "")) ?? -1 }
+        XCTAssertLessThan(range(above.html, "wren-signature"), range(above.html, "wren-quote"))
+        XCTAssertGreaterThan(range(below.html, "wren-signature"), range(below.html, "wren-quote"))
+        XCTAssertLessThan(range(above.body, "-- \nAda"), range(above.body, "wrote:"))
+        XCTAssertGreaterThan(range(below.body, "-- \nAda"), range(below.body, "wrote:"))
+        let fb = Draft.forward(email, account: "u1", identities: [me], signatureAbove: false)
+        XCTAssertGreaterThan(range(fb.html, "wren-signature"), range(fb.html, "wren-forward"))
+        XCTAssertGreaterThan(range(fb.body, "-- \nAda"), range(fb.body, "Forwarded message"))
+    }
+
+    func testBccMyselfAddsTheFromAddressOnceAndFollowsIt() {
+        var d = Draft(accountId: "u1")
+        d.to = "grace@example.com"
+        d.addBccIfNew("ada@wren.test")
+        XCTAssertEqual(d.bcc, "ada@wren.test")
+        d.addBccIfNew("ADA@wren.test")
+        XCTAssertEqual(d.bcc, "ada@wren.test")
+        d.addBccIfNew("grace@example.com")
+        XCTAssertEqual(d.bcc, "ada@wren.test")
+        d.replaceBcc("ada@wren.test", with: "desk@wren.test")
+        XCTAssertEqual(d.bcc, "desk@wren.test")
+        d.replaceBcc("nobody@wren.test", with: "x@wren.test")
+        XCTAssertEqual(d.bcc, "desk@wren.test")
+        d.to = "desk@wren.test"
+        d.replaceBcc("desk@wren.test", with: "desk@wren.test")
+        XCTAssertEqual(d.bcc, "")
+    }
+
     func testTheSessionSaysWhatTheAccountOffers() async throws {
         let client = JMAPClient(server: URL(string: "https://mail.test")!, username: "ada@wren.test", password: "wren_app", http: Mock.session)
         Mock.handler = { _ in

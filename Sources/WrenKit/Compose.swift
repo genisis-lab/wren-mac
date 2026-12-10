@@ -81,6 +81,22 @@ public struct Draft: Codable, Hashable, Sendable, Identifiable {
         get throws { try Addresses.parse(to) + Addresses.parse(cc) + Addresses.parse(bcc) }
     }
 
+    /// Adds an address to Bcc unless it's already in To, Cc or Bcc.
+    public mutating func addBccIfNew(_ email: String) {
+        let lower = email.lowercased()
+        let known: [String]
+        if let all = try? recipients { known = all.map { $0.email.lowercased() } } else { known = [to, cc, bcc].map { $0.lowercased() } }
+        if known.contains(lower) || (try? recipients) == nil && known.contains(where: { $0.contains(lower) }) { return }
+        bcc = bcc.trimmingCharacters(in: .whitespaces).isEmpty ? email : bcc + ", " + email
+    }
+
+    /// Swaps one address in Bcc for another (the From address changed). The old one is only taken out if it's there.
+    public mutating func replaceBcc(_ old: String, with new: String) {
+        guard let list = try? Addresses.parse(bcc), list.contains(where: { $0.email.lowercased() == old.lowercased() }) else { return }
+        bcc = list.filter { $0.email.lowercased() != old.lowercased() }.map(\.formatted).joined(separator: ", ")
+        addBccIfNew(new)
+    }
+
     /// What the editor wrote, with the plain-text alternative made from it.
     public mutating func setHTML(_ html: String) {
         self.html = html
@@ -177,7 +193,7 @@ public struct Draft: Codable, Hashable, Sendable, Identifiable {
 
     /// A reply to `email`, or a reply to everyone on it, from the identity it was sent to. `signature`: whether
     /// replies get one (Wren's "Insert signature in replies and forwards").
-    public static func reply(to email: Email, all: Bool, account: String, identities: [Identity], signature: Bool = true, defaultFrom: String? = nil) -> Draft {
+    public static func reply(to email: Email, all: Bool, account: String, identities: [Identity], signature: Bool = true, defaultFrom: String? = nil, quoting selection: String? = nil, signatureAbove: Bool = true) -> Draft {
         let mine = Set(identities.map { $0.email.lowercased() })
         let identity = Identity.best(for: email, among: identities, defaultFrom: defaultFrom)
         var d = Draft(accountId: account, identityId: identity?.id)
@@ -198,25 +214,51 @@ public struct Draft: Codable, Hashable, Sendable, Identifiable {
         let who = email.from?.first?.displayName ?? "someone"
         let when = email.receivedAt.map { "On \($0.formatted(date: .abbreviated, time: .shortened)), " } ?? ""
         let sigIdentity = signature ? identity : nil
-        d.body = signatureBlock(sigIdentity) + "\n\n\(when)\(who) wrote:\n\n" + quote(email.text)
-        d.html = signatureHTML(sigIdentity) + quoted(email, intro: "\(when)\(who) wrote:")
+        let picked = selection.flatMap(selectedText)
+        let textPart = "\n\n\(when)\(who) wrote:\n\n" + quote(picked ?? email.text)
+        let htmlPart = quoted(email, intro: "\(when)\(who) wrote:", selection: picked)
+        d.body = signatureAbove ? signatureBlock(sigIdentity) + textPart : textPart + signatureBlock(sigIdentity)
+        d.html = signatureAbove ? signatureHTML(sigIdentity) + htmlPart : htmlPart + signatureHTML(sigIdentity)
         // The quote keeps its pictures (Wren copies them into the draft, as it does a forward's files).
         d.pictures = File.split(email).pictures
         return d
     }
 
-    public static func forward(_ email: Email, account: String, identities: [Identity], signature: Bool = true, defaultFrom: String? = nil) -> Draft {
+    public static func forward(_ email: Email, account: String, identities: [Identity], signature: Bool = true, defaultFrom: String? = nil, quoting selection: String? = nil, signatureAbove: Bool = true) -> Draft {
         let identity = Identity.best(for: email, among: identities, defaultFrom: defaultFrom)
         var d = Draft(accountId: account, identityId: identity?.id)
         d.subject = prefixed("Fwd:", email.subject)
         let header = forwardHeader(email)
         let sigIdentity = signature ? identity : nil
-        d.body = signatureBlock(sigIdentity) + "\n\n" + header.joined(separator: "\n") + "\n\n" + email.text
-        d.html = signatureHTML(sigIdentity) + "<br><br>" + forwardedHTML(email, header: header)
+        let picked = selection.flatMap(selectedText)
+        let textPart = "\n\n" + header.joined(separator: "\n") + "\n\n" + (picked ?? email.text)
+        let htmlPart = "<br><br>" + forwardedHTML(email, header: header, selection: picked)
+        d.body = signatureAbove ? signatureBlock(sigIdentity) + textPart : textPart + signatureBlock(sigIdentity)
+        d.html = signatureAbove ? signatureHTML(sigIdentity) + htmlPart : htmlPart + signatureHTML(sigIdentity)
         // Wren copies another message's attachments into the draft, so they're sent along without downloading them.
         // Pictures the message shows stay in its text.
         (d.pictures, d.files) = File.split(email)
         return d
+    }
+
+    /// Forwarding a message as an attachment: an empty message (your signature only); the app adds the original as
+    /// a .eml (message/rfc822), uploaded, since Wren attaches only uploaded files.
+    public static func forwardAttached(_ email: Email, account: String, identities: [Identity], signature: Bool = true, defaultFrom: String? = nil) -> Draft {
+        let identity = Identity.best(for: email, among: identities, defaultFrom: defaultFrom)
+        var d = Draft(accountId: account, identityId: identity?.id)
+        d.subject = prefixed("Fwd:", email.subject)
+        let sigIdentity = signature ? identity : nil
+        d.body = signatureBlock(sigIdentity)
+        let signatureMarkup = signatureHTML(sigIdentity)
+        d.html = signatureMarkup.isEmpty ? nil : signatureMarkup
+        return d
+    }
+
+    /// The attached message's file name: its subject, made safe for a file name.
+    public static func attachedMessageName(_ email: Email) -> String {
+        var name = (email.subject ?? "").replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-").trimmingCharacters(in: .whitespacesAndNewlines)
+        if name.isEmpty { name = "Message" }
+        return name + ".eml"
     }
 
     /// Opening a saved draft to keep writing it.
@@ -308,17 +350,25 @@ public struct Draft: Codable, Hashable, Sendable, Identifiable {
     }
 
     /// The forwarded message under its header, in a `wren-forward` block (not folded away like a quote).
-    static func forwardedHTML(_ email: Email, header: [String]) -> String {
-        "<div class=\"wren-forward\">\(header.map(escapeHTML).joined(separator: "<br>"))<br><br>\(quoteBody(email))</div>"
+    static func forwardedHTML(_ email: Email, header: [String], selection: String? = nil) -> String {
+        "<div class=\"wren-forward\">\(header.map(escapeHTML).joined(separator: "<br>"))<br><br>\(quoteBody(email, selection: selection))</div>"
     }
 
-    private static func quoteBody(_ email: Email) -> String {
-        email.html.map { Trackers.strip($0).html } ?? "<pre style=\"white-space:pre-wrap;font-family:inherit\">\(escapeHTML(email.text))</pre>"
+    /// Text picked in the reader, if there is any (not just white space).
+    static func selectedText(_ text: String) -> String? {
+        text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : text
+    }
+
+    private static func quoteBody(_ email: Email, selection: String? = nil) -> String {
+        if let selection {
+            return "<pre style=\"white-space:pre-wrap;font-family:inherit\">\(escapeHTML(selection.trimmingCharacters(in: .whitespacesAndNewlines)))</pre>"
+        }
+        return email.html.map { Trackers.strip($0).html } ?? "<pre style=\"white-space:pre-wrap;font-family:inherit\">\(escapeHTML(email.text))</pre>"
     }
 
     /// The message being answered, in a blockquote as the web app quotes it, trackers taken out.
-    static func quoted(_ email: Email, intro: String?) -> String {
-        let body = quoteBody(email)
+    static func quoted(_ email: Email, intro: String?, selection: String? = nil) -> String {
+        let body = quoteBody(email, selection: selection)
         let lead = intro.map { "<div>\(escapeHTML($0))</div>" } ?? ""
         return "<br><br><div class=\"wren-quote\">\(lead)<blockquote type=\"cite\" style=\"margin:0 0 0 .8ex;border-left:1px solid #ccc;padding-left:1ex\">\(body)</blockquote></div>"
     }

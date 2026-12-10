@@ -8,6 +8,7 @@ struct SettingsView: View {
     @Environment(MailStore.self) private var store
 
     var body: some View {
+        // Mail's order: General, Accounts, Junk, Viewing, Composing, Signatures, Rules, then Wren's own.
         TabView(selection: $tab) {
             GeneralSettings()
                 .tabItem { Label("General", systemImage: "gearshape") }
@@ -15,15 +16,26 @@ struct SettingsView: View {
             AccountSettings()
                 .tabItem { Label("Accounts", systemImage: "person.crop.circle") }
                 .tag("account")
+            if !store.blockedLogins.isEmpty {
+                JunkSettings()
+                    .tabItem { Label("Junk", systemImage: "xmark.bin") }
+                    .tag("junk")
+            }
+            FontsSettings()
+                .tabItem { Label("Fonts & Colors", systemImage: "textformat") }
+                .tag("fonts")
+            ViewingSettings()
+                .tabItem { Label("Viewing", systemImage: "eyeglasses") }
+                .tag("viewing")
+            ComposingSettings()
+                .tabItem { Label("Composing", systemImage: "square.and.pencil") }
+                .tag("composing")
             SignatureSettings()
                 .tabItem { Label("Signatures", systemImage: "signature") }
                 .tag("signatures")
-            SavedRepliesSettings()
-                .tabItem { Label("Saved Replies", systemImage: "doc.text") }
-                .tag("replies")
             if !store.filterLogins.isEmpty {
                 FiltersSettings()
-                    .tabItem { Label("Filters", systemImage: "line.3.horizontal.decrease.circle") }
+                    .tabItem { Label("Rules", systemImage: "line.3.horizontal.decrease.circle") }
                     .tag("filters")
             }
             if !store.aliasLogins.isEmpty {
@@ -34,27 +46,23 @@ struct SettingsView: View {
             OutOfOfficeSettings()
                 .tabItem { Label("Out of Office", systemImage: "airplane") }
                 .tag("vacation")
-            ViewingSettings()
-                .tabItem { Label("Viewing", systemImage: "eye") }
-                .tag("viewing")
             EncryptionSettings()
                 .tabItem { Label("Encryption", systemImage: "lock") }
                 .tag("encryption")
         }
         // Wide enough for every tab's button, so none hides behind the toolbar's ».
-        .frame(width: 660)
+        .frame(width: 860)
     }
 }
 
 struct GeneralSettings: View {
     @Environment(MailStore.self) private var store
     @State private var current = GeneralSettings.defaultApp
-    @AppStorage("warnBeforeSending") private var warnBeforeSending = true
     @AppStorage("notifyNewMail") private var notifyNewMail = true
-    @AppStorage("notificationSound") private var notificationSound = true
+    @AppStorage("notifyScope") private var notifyScope = "inbox"
+    @AppStorage("newMailSound") private var newMailSound = MailStore.newMailSound
+    @AppStorage("dockBadgeScope") private var dockBadgeScope = "inboxes"
     @AppStorage("keyboardShortcuts") private var keyboardShortcuts = true
-    /// The sign-in new messages are from while All Inboxes is shown ("" for the first).
-    @AppStorage("defaultLogin") private var defaultLogin = ""
     private let updates = Updates.shared
 
     /// The app that opens mailto: links now.
@@ -79,26 +87,10 @@ struct GeneralSettings: View {
             Text("Email links in other apps and on the web open a new message in your default email app.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            Section("Writing") {
-                UndoSendPicker()
-                Toggle("Ask before sending without a subject, or without an attachment you mention", isOn: $warnBeforeSending)
-                if store.logins.count > 1 {
-                    Picker("Default Account for New Messages", selection: Binding(
-                        get: { store.login(defaultLogin)?.id ?? store.logins.first?.id ?? "" },
-                        set: { defaultLogin = $0 }
-                    )) {
-                        ForEach(store.logins) { Text($0.username).tag($0.id) }
-                    }
-                    Text("When you’re looking at All Inboxes. In one account’s mailboxes, new messages are from that account.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            SyncedSwitches()
             Section("Notifications") {
                 Toggle("Show a notification when new mail arrives", isOn: $notifyNewMail)
-                Toggle("Play a sound", isOn: $notificationSound)
-                    .disabled(!notifyNewMail)
+                notifyScopePicker
+                soundPicker
                 HStack {
                     Text("macOS also asks whether Wren may show notifications.")
                         .font(.caption)
@@ -108,6 +100,9 @@ struct GeneralSettings: View {
                         if let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension") { NSWorkspace.shared.open(url) }
                     }
                 }
+            }
+            Section("Dock") {
+                dockPicker
             }
             Section("Updates") {
                 Toggle("Automatically check for updates", isOn: Binding(
@@ -132,86 +127,71 @@ struct GeneralSettings: View {
         .fixedSize(horizontal: false, vertical: true)
     }
 
+    private var notifyScopePicker: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Picker("New message notifications", selection: $notifyScope) {
+                Text("Inbox").tag("inbox")
+                Text("Primary tab only").tag("primary")
+                Text("People in my Contacts").tag("contacts")
+            }
+            .disabled(!notifyNewMail)
+            Text("Primary tab only applies when Inbox tabs are on.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var soundPicker: some View {
+        Picker("New messages sound", selection: soundChoice) {
+            Text("None").tag("none")
+            Text("Default").tag("default")
+            Divider()
+            ForEach(GeneralSettings.systemSounds, id: \.self) { name in
+                Text(name).tag(name)
+            }
+        }
+        .disabled(!notifyNewMail)
+    }
+
+    /// Choosing a sound plays it.
+    private var soundChoice: Binding<String> {
+        Binding(
+            get: { newMailSound },
+            set: { choice in
+                newMailSound = choice
+                if choice != "none", choice != "default" { NSSound(named: NSSound.Name(choice))?.play() }
+            }
+        )
+    }
+
+    private var dockPicker: some View {
+        Picker("Dock unread count", selection: dockChoice) {
+            Text("Inboxes").tag("inboxes")
+            Text("None").tag("none")
+        }
+    }
+
+    private var dockChoice: Binding<String> {
+        Binding(
+            get: { dockBadgeScope },
+            set: { choice in
+                dockBadgeScope = choice
+                UserDefaults.standard.set(choice, forKey: "dockBadgeScope")
+                store.updateDockBadge()
+            }
+        )
+    }
+
+    private static let systemSounds: [String] = [
+        "Basso", "Blow", "Bottle", "Frog", "Funk", "Glass", "Hero",
+        "Morse", "Ping", "Pop", "Purr", "Sosumi", "Submarine", "Tink",
+    ]
+
     private func makeDefault() {
         Task {
             // macOS asks the person to confirm.
             try? await NSWorkspace.shared.setDefaultApplication(at: Bundle.main.bundleURL, toOpenURLsWithScheme: "mailto")
             current = GeneralSettings.defaultApp
-        }
-    }
-}
-
-/// Each Wren sign-in, with its storage and shared mailboxes; add another or remove one.
-struct AccountSettings: View {
-    private func openWeb(_ login: Login, _ tab: String) {
-        if let url = ServerAddress.settingsURL(server: login.client.server, tab: tab) { NSWorkspace.shared.open(url) }
-    }
-
-    @Environment(MailStore.self) private var store
-    @Environment(\.openWindow) private var openWindow
-    @State private var adding = false
-    @State private var removing: Login?
-
-    var body: some View {
-        Form {
-            ForEach(store.logins) { login in
-                Section(login.username) {
-                    LabeledContent("Server", value: login.client.server.absoluteString)
-                    if let quota = login.quota {
-                        LabeledContent("Storage") {
-                            VStack(alignment: .trailing, spacing: 4) {
-                                if quota.hardLimit > 0 {
-                                    ProgressView(value: quota.fraction)
-                                        .tint(quota.fraction >= 0.9 ? .red : nil)
-                                        .frame(width: 160)
-                                }
-                                Text(storageText(quota)).foregroundStyle(.secondary)
-                            }
-                        }
-                        .accessibilityValue(storageText(quota))
-                    }
-                    let shared = login.accounts.filter { !$0.isPersonal }
-                    if !shared.isEmpty {
-                        LabeledContent("Shared mailboxes") {
-                            Text(shared.map(\.name).joined(separator: "\n"))
-                                .multilineTextAlignment(.trailing)
-                        }
-                    }
-                    if let role = login.adminRole {
-                        LabeledContent("Administration") {
-                            Button(role == "helpdesk" ? "Open Helpdesk…" : "Open Admin Panel…") {
-                                AdminPanel.shared.show(login)
-                                openWindow(id: "admin")
-                            }
-                        }
-                    }
-                    LabeledContent("On the Web") {
-                        Menu("Security & Forwarding…") {
-                            Button("Password, 2-Step Sign-In, Passkeys and Sessions…") { openWeb(login, "security") }
-                            Button("Forwarding and Account Deletion…") { openWeb(login, "accounts") }
-                        }
-                        .help("These stay on the web: your password, 2-step sign-in, passkeys, sessions, mail apps, forwarding and deleting your account")
-                    }
-                    if let to = login.preferences?.forwardingTo, !to.isEmpty { ForwardingLine(address: to) }
-                    Button("Remove Account…", role: .destructive) { removing = login }
-                }
-            }
-            Button("Add Account…") { adding = true }
-        }
-        .formStyle(.grouped)
-        .fixedSize(horizontal: false, vertical: true)
-        .sheet(isPresented: $adding) {
-            SignInView { adding = false }
-                .frame(width: 500, height: 520)
-        }
-        .confirmationDialog(
-            "Remove \(removing?.username ?? "this account")?",
-            isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
-            presenting: removing
-        ) { login in
-            Button("Remove", role: .destructive) { store.remove(login) }
-        } message: { _ in
-            Text("Its app password and the mail kept on this Mac are removed. The mail stays on the server; drafts you haven’t saved are lost.")
         }
     }
 }
@@ -311,32 +291,6 @@ struct OutOfOfficeSettings: View {
             }
             busy = false
         }
-    }
-}
-
-struct ViewingSettings: View {
-    @AppStorage(ReaderTextSize.key) private var textSize = 1.0
-
-    var body: some View {
-        Form {
-            Picker("Message text size", selection: Binding(
-                get: { ReaderTextSize.sizes.min { abs($0 - textSize) < abs($1 - textSize) } ?? 1 },
-                set: { textSize = $0 }
-            )) {
-                ForEach(ReaderTextSize.sizes, id: \.self) { size in
-                    Text(size == 1 ? "100% (Actual Size)" : "\(Int((size * 100).rounded()))%").tag(size)
-                }
-            }
-            Text("Also View → Bigger (⌘+) and Smaller (⌘−).")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            RemoteContentToggle()
-            Text("Remote images and fonts can tell a sender when you opened their message and roughly where you are. When this is off, each message has a button to load them. Pictures that only track you are never loaded.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-        }
-        .formStyle(.grouped)
-        .fixedSize(horizontal: false, vertical: true)
     }
 }
 

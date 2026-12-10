@@ -1,14 +1,14 @@
 import SwiftUI
 import WrenKit
 
-/// Settings → Filters: the web's "Filters and blocked", for one sign-in at a time.
+/// Settings → Rules: the web's filters, as a table, for one sign-in at a time.
 struct FiltersSettings: View {
     @Environment(MailStore.self) private var store
     @State private var loginId: String?
     @State private var model = FiltersModel()
     @State private var editing: FilterEdit?
     @State private var deleting: MailFilter?
-    @State private var blockText = ""
+    @State private var selection: String?
 
     var body: some View {
         let logins = store.filterLogins
@@ -16,25 +16,26 @@ struct FiltersSettings: View {
         Form {
             if let problem = model.problem { Text(problem).foregroundStyle(.red) }
             if logins.count > 1 { picker(logins, selected: login) }
-            if login?.personal?.has(Feature.filters) == true { filtersSection(login) }
-            if login?.personal?.has(Feature.blocked) == true { blockedSection(login) }
+            Section {
+                Text("Automatically label, archive, star, forward or delete incoming mail.").foregroundStyle(.secondary)
+                rulesTable(login)
+                buttons(login)
+            }
         }
         .formStyle(.grouped)
-        .frame(minHeight: 480)
+        .fixedSize(horizontal: false, vertical: true)
         .task(id: login?.id ?? "") { await model.load(login, store: store) }
         .sheet(item: $editing) { edit in
             FilterEditor(edit: edit, labels: labels(login)) { await save(edit, in: login, filter: $0) }
         }
-        .confirmationDialog(deleteTitle, isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible) {
-            Button("Delete", role: .destructive) { confirmDelete(in: login) }
+        .confirmationDialog("Remove this rule?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible) {
+            Button("Remove", role: .destructive) { confirmDelete(in: login) }
             Button("Cancel", role: .cancel) {}
         }
     }
 
-    private var deleteTitle: String { "Delete this filter?" }
-
     private func picker(_ logins: [Login], selected: Login?) -> some View {
-        Picker("Account", selection: Binding(get: { selected?.id }, set: { loginId = $0 })) {
+        Picker("Account", selection: Binding(get: { selected?.id }, set: { loginId = $0; selection = nil })) {
             ForEach(logins) { Text($0.username).tag(Optional($0.id)) }
         }
     }
@@ -45,65 +46,68 @@ struct FiltersSettings: View {
         return (login.mailboxes[account.id] ?? []).filter { $0.role == nil }
     }
 
-    private func filtersSection(_ login: Login?) -> some View {
-        Section {
-            Text("Automatically label, archive, star, forward or delete incoming mail.").foregroundStyle(.secondary)
-            Button("New Filter…") { editing = FilterEdit(filter: nil) }
-            filterRows(login)
-        } header: {
-            Text("Filters")
-        }
+    private var selectedFilter: MailFilter? {
+        model.filters?.first { $0.id == selection }
     }
 
-    @ViewBuilder
-    private func filterRows(_ login: Login?) -> some View {
-        if let filters = model.filters {
-            if filters.isEmpty {
-                Text("No filters yet.").foregroundStyle(.secondary)
-            } else {
-                ForEach(filters) { filter in FilterRow(filter: filter, labels: labels(login), toggle: { setEnabled(filter, $0, in: login) }, edit: { editing = FilterEdit(filter: filter) }, delete: { deleting = filter }) }
+    private func rulesTable(_ login: Login?) -> some View {
+        Table(model.filters ?? [], selection: $selection) {
+            TableColumn("Active") { filter in
+                Toggle("Active", isOn: Binding(get: { filter.enabled }, set: { setEnabled(filter, $0, in: login) }))
+                    .labelsHidden()
+                    .disabled(!filter.canEdit)
             }
-        } else {
-            ProgressView().frame(maxWidth: .infinity)
+            .width(50)
+            TableColumn("Description") { filter in
+                Text(Self.description(of: filter)).lineLimit(1)
+            }
+        }
+        .contextMenu(forSelectionType: String.self) { _ in
+            EmptyView()
+        } primaryAction: { ids in
+            if let id = ids.first, let filter = model.filters?.first(where: { $0.id == id }), filter.canEdit {
+                editing = FilterEdit(filter: filter)
+            }
+        }
+        .frame(height: 260)
+        .overlay {
+            if model.filters == nil {
+                ProgressView()
+            } else if model.filters?.isEmpty == true {
+                Text("No rules yet.").foregroundStyle(.secondary)
+            }
         }
     }
 
-    private func blockedSection(_ login: Login?) -> some View {
-        Section {
-            Text("Messages from these addresses or domains go straight to Spam.").foregroundStyle(.secondary)
+    /// The rule's name, or what it matches when it has none.
+    static func description(of filter: MailFilter) -> String {
+        let name = filter.name.trimmingCharacters(in: .whitespaces)
+        if !name.isEmpty { return name }
+        let summary = filter.whenText()
+        return summary.isEmpty ? "Untitled rule" : summary
+    }
+
+    private func buttons(_ login: Login?) -> some View {
+        let filter = selectedFilter
+        let usable = filter?.canEdit == true
+        return VStack(alignment: .leading, spacing: 6) {
             HStack {
-                TextField("Address", text: $blockText, prompt: Text("spammer@example.com or @example.com"))
-                    .onSubmit { block(in: login) }
-                Button("Block") { block(in: login) }.disabled(blockText.trimmingCharacters(in: .whitespaces).isEmpty)
+                Button("Add Rule…") { editing = FilterEdit(filter: nil) }
+                Button("Edit…") { if let filter { editing = FilterEdit(filter: filter) } }.disabled(!usable)
+                Button("Duplicate") { if let filter { duplicate(filter, in: login) } }.disabled(!usable)
+                Button("Remove") { deleting = filter }.disabled(!usable)
             }
-            blockedRows(login)
-        } header: {
-            Text("Blocked addresses")
-        }
-    }
-
-    @ViewBuilder
-    private func blockedRows(_ login: Login?) -> some View {
-        if let blocked = model.blocked {
-            if blocked.isEmpty {
-                Text("You haven’t blocked anyone.").foregroundStyle(.secondary)
-            } else {
-                ForEach(blocked) { sender in BlockedRow(sender: sender, remove: { unblock(sender, in: login) }) }
+            if filter != nil && !usable {
+                Text("Rules that forward mail are changed on Wren on the web.").font(.caption).foregroundStyle(.secondary)
             }
         }
     }
 
-    private func block(in login: Login?) {
-        let text = blockText.trimmingCharacters(in: .whitespaces)
-        guard !text.isEmpty else { return }
-        Task {
-            let ok = await model.act(login, store: store) { client, account in _ = try await client.blockSender(text, account: account) }
-            if ok { blockText = "" }
-        }
-    }
-
-    private func unblock(_ sender: BlockedSender, in login: Login?) {
-        Task { _ = await model.act(login, store: store) { client, account in try await client.unblockSender(sender.id, account: account) } }
+    private func duplicate(_ filter: MailFilter, in login: Login?) {
+        var copy = filter
+        copy.id = ""
+        copy.name = Self.description(of: filter) + " copy"
+        Task { _ = await model.act(login, store: store) { client, account in _ = try await client.createFilter(copy, account: account) } }
     }
 
     private func setEnabled(_ filter: MailFilter, _ on: Bool, in login: Login?) {
@@ -115,6 +119,7 @@ struct FiltersSettings: View {
     private func confirmDelete(in login: Login?) {
         guard let filter = deleting else { return }
         deleting = nil
+        selection = nil
         Task { _ = await model.act(login, store: store) { client, account in try await client.deleteFilter(filter.id, account: account) } }
     }
 
@@ -134,56 +139,6 @@ struct FiltersSettings: View {
 struct FilterEdit: Identifiable {
     let id = UUID()
     let filter: MailFilter?
-}
-
-/// One filter in the list: what it matches, what it does, and its switch and buttons.
-private struct FilterRow: View {
-    let filter: MailFilter
-    let labels: [Mailbox]
-    let toggle: (Bool) -> Void
-    let edit: () -> Void
-    let delete: () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .top) {
-                text
-                Spacer()
-                Toggle("Enabled", isOn: Binding(get: { filter.enabled }, set: toggle))
-                    .labelsHidden().disabled(!filter.canEdit)
-                Button("Edit…", action: edit).disabled(!filter.canEdit)
-                Button("Delete", action: delete)
-            }
-            if !filter.canEdit {
-                Text("Filters that forward mail are changed on Wren on the web").font(.caption).foregroundStyle(.secondary)
-            }
-        }
-    }
-
-    private var text: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text("Matches: \(filter.whenText())").lineLimit(2)
-            Text("Do this: \(then)").lineLimit(2)
-        }
-    }
-
-    private var then: String {
-        let text = filter.thenText(labels: labels)
-        return text.isEmpty ? "—" : text
-    }
-}
-
-private struct BlockedRow: View {
-    let sender: BlockedSender
-    let remove: () -> Void
-
-    var body: some View {
-        HStack {
-            Text(sender.pattern)
-            Spacer()
-            Button("Remove", action: remove)
-        }
-    }
 }
 
 /// The New Filter / Edit Filter sheet: the web's criteria and actions.

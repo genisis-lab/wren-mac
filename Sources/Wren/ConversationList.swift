@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import WrenKit
 
@@ -48,12 +49,7 @@ struct ConversationList: View {
         .navigationSubtitle(subtitle)
         .toolbar {
             ToolbarItem {
-                Button {
-                    Task { await store.toggleUnreadOnly() }
-                } label: {
-                    Label("Unread Only", systemImage: store.unreadOnly ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
-                }
-                .help(store.unreadOnly ? "Show All Messages (⌘L)" : "Show Unread Only (⌘L)")
+                FilterMenu()
             }
             ToolbarItem {
                 Button {
@@ -84,7 +80,7 @@ struct ConversationList: View {
             return store.unsearchable.isEmpty ? found : "\(found) · Can’t search by \(store.unsearchable.joined(separator: ", "))"
         }
         let unread = store.mailbox(store.selectedMailbox)?.unreadThreads ?? 0
-        if store.unreadOnly { return store.total == 1 ? "1 unread conversation" : "\(store.total.formatted()) unread conversations" }
+        if store.listFilter != .none { return store.listFilter.subtitle(total: store.total) }
         let all = store.total == 1 ? "1 conversation" : "\(store.total.formatted()) conversations"
         return unread > 0 && store.currentRole != "drafts" ? "\(all), \(unread.formatted()) unread" : all
     }
@@ -290,6 +286,11 @@ struct ConversationRow: View {
     @Environment(MailStore.self) private var store
     @Environment(\.colorScheme) private var colorScheme
 
+    @AppStorage(ListPrefs.showPicturesKey) private var showPictures = ListPrefs.showPicturesDefault
+    @AppStorage(ListPrefs.previewLinesKey) private var previewLines = ListPrefs.previewLinesDefault
+    @AppStorage(ListPrefs.compactKey) private var compact = ListPrefs.compactDefault
+    @AppStorage(ListPrefs.unreadBoldKey) private var unreadBold = ListPrefs.unreadBoldDefault
+
     private var email: Email { conversation.email }
 
     private var subject: String {
@@ -307,21 +308,23 @@ struct ConversationRow: View {
                 .frame(width: 8, height: 8)
                 .padding(.top, 5)
                 .opacity(look.summary.unread ? 1 : 0)
-            VStack(alignment: .leading, spacing: 2) {
+            if showPictures {
+                RowAvatar(conversation: conversation, toRecipients: look.summary.toRecipients, size: compact ? 24 : 32)
+            }
+            VStack(alignment: .leading, spacing: compact ? 1 : 2) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    RowNames(look: look, quiet: quiet)
+                    RowNames(look: look, quiet: quiet, boldUnread: unreadBold)
                     Spacer(minLength: 4)
                     RowMarkers(look: look, hasAttachment: email.hasAttachment == true)
                     RowDate(date: look.sends ?? email.receivedAt, wakes: look.wakes)
                 }
-                RowSubject(look: look, quiet: quiet, subject: conversation.snippet?.subject.map(highlighted) ?? AttributedString(subject), email: email)
-                Text(conversation.snippet?.preview.map(highlighted) ?? AttributedString(email.preview ?? ""))
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
+                RowSubject(look: look, quiet: quiet, boldUnread: unreadBold, subject: conversation.snippet?.subject.map(highlighted) ?? AttributedString(subject), email: email)
+                if previewLines > 0 {
+                    RowPreview(text: conversation.snippet?.preview.map(highlighted) ?? AttributedString(email.preview ?? ""), lines: previewLines)
+                }
             }
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, compact ? 1 : 4)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityText(look))
     }
@@ -369,10 +372,14 @@ struct ConversationRow: View {
 private struct RowNames: View {
     let look: RowLook
     let quiet: Bool
+    var boldUnread = true
+    @AppStorage("listFontName") private var fontName = ""
+    @AppStorage("listFontSize") private var fontSize = 0.0
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             names
+                .font(AppFonts.list(.name))
                 .foregroundStyle(quiet ? HierarchicalShapeStyle.secondary : .primary)
                 .lineLimit(1)
             if look.summary.count > 1 {
@@ -392,9 +399,79 @@ private struct RowNames: View {
         if people.isEmpty { return Text(look.summary.toRecipients ? "(No Recipients)" : "(Unknown)") }
         var text = look.summary.toRecipients ? Text("To: ").foregroundStyle(.secondary) : Text(verbatim: "")
         for (i, person) in people.enumerated() {
-            text = text + Text(verbatim: i > 0 ? ", " : "") + Text(verbatim: person.name).fontWeight(person.unread ? .semibold : .regular)
+            text = text + Text(verbatim: i > 0 ? ", " : "") + Text(verbatim: person.name).fontWeight(person.unread && boldUnread ? .semibold : .regular)
         }
         return text
+    }
+}
+
+/// The first lines of a message's text, as many as the View menu's List Preview says.
+private struct RowPreview: View {
+    let text: AttributedString
+    let lines: Int
+    @AppStorage("listFontName") private var fontName = ""
+    @AppStorage("listFontSize") private var fontSize = 0.0
+
+    var body: some View {
+        Text(text)
+            .font(AppFonts.list(.detail))
+            .foregroundStyle(.secondary)
+            .lineLimit(lines)
+    }
+}
+
+/// The picture before a row: the sender's (or, in Sent and Drafts, the first recipient's), or their initials. A
+/// picture is asked for only when the account has them, the message passed the sender checks and the synced
+/// Sender pictures setting isn't off, as in the reader.
+private struct RowAvatar: View {
+    let conversation: Conversation
+    let toRecipients: Bool
+    let size: CGFloat
+    @Environment(MailStore.self) private var store
+    @State private var image: NSImage?
+
+    private var email: Email { conversation.email }
+    private var person: EmailAddress? { toRecipients ? email.to?.first : email.from?.first }
+    private var place: MailboxRef? { store.place(of: conversation.id) }
+
+    private var wanted: Bool {
+        guard store.syncedPreferences?.senderPictures != false else { return false }
+        guard store.account(in: place)?.has(Feature.avatars) == true else { return false }
+        let trusted = email.spoofWarning != true && email.authResults?["dmarc"] != "fail"
+        return trusted && person?.email.contains("@") == true
+    }
+
+    var body: some View {
+        Avatar(address: person, image: wanted ? image : nil, size: size)
+            .task(id: wanted ? person?.email.lowercased() : nil) {
+                image = nil
+                guard wanted, let address = person?.email else { return }
+                image = await SenderPictures.shared.picture(for: address, in: place, store: store)
+            }
+    }
+}
+
+/// The toolbar's Filter menu: Unread, Starred, Sent to Me, Has Attachments, one at a time; filled while one is on.
+private struct FilterMenu: View {
+    @Environment(MailStore.self) private var store
+
+    private var on: Bool { store.listFilter != .none }
+
+    var body: some View {
+        Menu {
+            ForEach(ListFilter.allCases.filter { $0 != .none }) { filter in
+                Toggle(filter.title, isOn: Binding(
+                    get: { store.listFilter == filter },
+                    set: { chosen in Task { await store.setListFilter(chosen ? filter : .none) } }
+                ))
+            }
+            Divider()
+            Button("Clear Filter") { Task { await store.setListFilter(.none) } }
+                .disabled(!on)
+        } label: {
+            Label("Filter", systemImage: on ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+        }
+        .help(on ? "Filtered: \(store.listFilter.title) (⌘L for Unread)" : "Filter Messages (⌘L for Unread)")
     }
 }
 
@@ -402,15 +479,18 @@ private struct RowNames: View {
 private struct RowSubject: View {
     let look: RowLook
     let quiet: Bool
+    let boldUnread: Bool
     let subject: AttributedString
     let email: Email
+    @AppStorage("listFontName") private var fontName = ""
+    @AppStorage("listFontSize") private var fontSize = 0.0
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 4) {
             if look.inboxChip { Chip(text: "Inbox") }
             ForEach(look.labels) { Chip(text: $0.name, tint: $0.color.map(Color.init(labelHex:))) }
             Text(subject)
-                .font(.subheadline.weight(look.summary.unread ? .semibold : .regular))
+                .font(AppFonts.list(.detail, weight: look.summary.unread && boldUnread ? .semibold : .regular))
                 .foregroundStyle(quiet ? HierarchicalShapeStyle.secondary : .primary)
                 .lineLimit(1)
             RowExtras(email: email)
@@ -443,12 +523,14 @@ private struct RowMarkers: View {
 private struct RowDate: View {
     let date: Date?
     let wakes: Date?
+    @AppStorage("listFontName") private var fontName = ""
+    @AppStorage("listFontSize") private var fontSize = 0.0
 
     var body: some View {
         if let wakes {
-            Text(snoozedText(wakes)).font(.subheadline).foregroundStyle(.orange)
+            Text(snoozedText(wakes)).font(AppFonts.list(.detail)).foregroundStyle(.orange)
         } else {
-            Text(ListDate.short(date)).font(.subheadline).foregroundStyle(.secondary)
+            Text(ListDate.short(date)).font(AppFonts.list(.detail)).foregroundStyle(.secondary)
         }
     }
 }
@@ -574,8 +656,8 @@ private struct EmptyListView: View {
     var body: some View {
         if !store.search.isEmpty {
             ContentUnavailableView.search(text: store.search)
-        } else if store.unreadOnly {
-            ContentUnavailableView("No Unread Messages", systemImage: "tray")
+        } else if store.listFilter != .none {
+            ContentUnavailableView(store.listFilter.emptyTitle, systemImage: "tray")
         } else if let tab = store.shownInboxTab {
             EmptyTabView(tab: tab)
         } else if let box = store.mailbox(store.selectedMailbox) {

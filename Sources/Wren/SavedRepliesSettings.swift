@@ -1,8 +1,8 @@
 import SwiftUI
 import WrenKit
 
-/// Settings → Saved Replies: the canned responses in the compose toolbar, for one sign-in at a time.
-struct SavedRepliesSettings: View {
+/// Settings → Composing → Saved Replies: the canned responses in the compose toolbar, for one sign-in at a time.
+struct SavedRepliesSection: View {
     @Environment(MailStore.self) private var store
     @State private var loginId: String?
     @State private var editing: ReplyEdit?
@@ -13,7 +13,7 @@ struct SavedRepliesSettings: View {
     var body: some View {
         let logins = store.savedReplyLogins
         let login = logins.first { $0.id == loginId } ?? logins.first
-        Form {
+        Section("Saved Replies") {
             if logins.isEmpty {
                 Text("Saved replies need a newer Wren server.").foregroundStyle(.secondary)
             } else {
@@ -22,8 +22,6 @@ struct SavedRepliesSettings: View {
                 list(login)
             }
         }
-        .formStyle(.grouped)
-        .frame(minHeight: 320)
         .task(id: login?.id ?? "") { await store.loadSavedReplies(login) }
         .sheet(item: $editing) { edit in
             SavedReplyEditor(edit: edit) { await save(edit, in: login, name: $0, text: $1) }
@@ -43,19 +41,18 @@ struct SavedRepliesSettings: View {
     }
 
     private var header: some View {
-        Section {
-            Text("Text you send often. Insert one from the compose toolbar (the page icon), or save a message you’re writing as a new one.")
+        HStack {
+            Text("Insert one from the compose toolbar (the page icon).")
+                .font(.caption)
                 .foregroundStyle(.secondary)
+            Spacer()
             Button("New Reply") { editing = ReplyEdit(reply: nil) }
-            noteLabel
-        } header: {
-            Text("Saved replies")
         }
     }
 
     @ViewBuilder
     private var noteLabel: some View {
-        if let note { Label(note, systemImage: "checkmark.circle").foregroundStyle(.secondary) }
+        if let note { Label(note, systemImage: "checkmark.circle").font(.caption).foregroundStyle(.secondary) }
     }
 
     private func show(_ text: String) {
@@ -70,15 +67,23 @@ struct SavedRepliesSettings: View {
     private func list(_ login: Login?) -> some View {
         if let replies = login?.savedReplies {
             if replies.isEmpty {
-                Text("No saved replies yet").foregroundStyle(.secondary)
+                Text("No saved replies yet").foregroundStyle(.secondary).frame(maxWidth: .infinity, minHeight: 44)
             } else {
-                Section {
-                    ForEach(replies) { reply in row(reply) }
+                ScrollView {
+                    VStack(spacing: 0) {
+                        ForEach(replies) { reply in
+                            row(reply)
+                            Divider()
+                        }
+                    }
                 }
+                // As tall as the replies, up to three rows; more scroll.
+                .frame(height: min(CGFloat(replies.count) * 44, 132))
             }
         } else {
-            ProgressView().frame(maxWidth: .infinity)
+            ProgressView().frame(maxWidth: .infinity, minHeight: 140)
         }
+        noteLabel
     }
 
     private func row(_ reply: SavedReply) -> some View {
@@ -91,6 +96,7 @@ struct SavedRepliesSettings: View {
             Button("Edit") { editing = ReplyEdit(reply: reply) }
             Button("Delete") { deleting = reply }
         }
+        .padding(.vertical, 4)
     }
 
     /// The reply's text on one line.

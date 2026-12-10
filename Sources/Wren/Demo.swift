@@ -166,7 +166,7 @@ struct Demo: ViewModifier {
             await shoot("10-all-inboxes", in: dir)
         }
 
-        for tab in ["general", "account", "signatures", "vacation", "viewing", "encryption", "replies", "filters", "aliases"] {
+        for tab in ["general", "account", "junk", "fonts", "viewing", "composing", "signatures", "filters", "aliases", "vacation", "encryption"] {
             UserDefaults.standard.set(tab, forKey: "settingsTab")
             openSettings()
             await wait(2)
@@ -350,12 +350,14 @@ struct Demo: ViewModifier {
         // A new message with the formatting toolbar, and its draft saved after a pause.
         if var draft = store.newDraft() {
             draft.setHTML("<div>Notes for the <b>planning review</b>.</div>")
+            UserDefaults.standard.set(true, forKey: "composeShowsFormatBar")
             store.openWindow?(id: "compose", value: draft)
             await wait(2)
             await shoot("compose-formatting", in: dir)
             await wait(6)
             await shoot("compose-draft-saved", in: dir)
             NSApp.windows.filter { $0.isVisible && $0.title == "New Message" }.forEach { $0.close() }
+            UserDefaults.standard.removeObject(forKey: "composeShowsFormatBar")
             await wait(1)
         }
         // Skipped: the Search Options popover (its state is private to the view) and the "Check this link" alert (needs a click).

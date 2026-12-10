@@ -17,7 +17,12 @@ struct WrenApp: App {
         }
         .defaultSize(width: 1100, height: 700)
         .commands {
+            // View → Show/Hide Sidebar, Hide Toolbar and Customize Toolbar…, as in Mail.
+            SidebarCommands()
+            ToolbarCommands()
             MailCommands(store: store)
+            ListViewCommands(store: store)
+            FormatCommands()
             UpdateCommands(updates: updates)
         }
         // Links and files are the app delegate's: SwiftUI would otherwise rebuild this window for each one.
@@ -41,7 +46,8 @@ struct WrenApp: App {
             ComposeView(value: $draft)
                 .environment(store)
         }
-        .defaultSize(width: 640, height: 560)
+        // Wide enough for every toolbar button, Send included (at 640 Send went into the toolbar's » menu).
+        .defaultSize(width: 760, height: 600)
         // mailto: links go to the app delegate, which fills in the message; never a blank window from here.
         .handlesExternalEvents(matching: [])
 
@@ -176,6 +182,8 @@ struct MailCommands: Commands {
                 .keyboardShortcut("o")
                 .disabled(selection.count != 1)
             Divider()
+            AttachmentCommands()
+            Divider()
             Button("Import Mail…") { store.beginImport() }
                 .disabled(!signedIn)
             Button("Export All Mail…") { store.beginExportAll() }
@@ -197,11 +205,6 @@ struct MailCommands: Commands {
                 NSApp.activate()
             }
             .disabled(!signedIn)
-        }
-        // There's no Format menu, so Insert Picture… goes under Edit.
-        CommandGroup(after: .pasteboard) {
-            Divider()
-            InsertPictureCommand()
         }
         CommandGroup(after: .toolbar) { ReaderTextSize() }
         CommandMenu("Mailbox") {
@@ -245,6 +248,17 @@ struct MailCommands: Commands {
             Button("Forward") { if let d = store.forwardDraft() { openWindow(id: "compose", value: d) } }
                 .keyboardShortcut("f", modifiers: [.command, .shift])
                 .disabled(!store.canReply)
+            Button("Forward as Attachment") {
+                Task { if let d = await store.forwardAttachedDraft() { openWindow(id: "compose", value: d) } }
+            }
+                .disabled(!store.canReply || store.replyTarget?.blobId == nil)
+            Button("Add Sender to Contacts") {
+                if let email = store.replyTarget {
+                    // Added (or already there): the Contacts window shows them; otherwise what went wrong.
+                    Task { if await store.reportAddingSender(of: email) { openWindow(id: "contacts") } }
+                }
+            }
+            .disabled(!store.canReply || !(store.replyTarget.map { store.canAddSender(of: $0) } ?? false))
             Button("Raw Source") { if let key = store.sourceKey() { openWindow(id: "source", value: key) } }
                 .keyboardShortcut("u", modifiers: [.command, .option])
                 .disabled(!store.canReply || store.replyTarget?.blobId == nil)
@@ -260,6 +274,11 @@ struct MailCommands: Commands {
                 }
             }
             .disabled(selection.isEmpty || store.moveTargets.isEmpty)
+            Button(store.lastMoveFolder.map { "Move Again to \(MailStore.folderName($0))" } ?? "Move Again") {
+                if let folder = store.lastMoveFolder { act { await $0.move($1, toFolder: folder) } }
+            }
+            .keyboardShortcut("m", modifiers: [.command, .control])
+            .disabled(selection.isEmpty || !store.moveTargets.contains(store.lastMoveFolder ?? ""))
             Button(store.deletesForever ? "Delete Forever…" : "Move to Trash") { act { await $0.trash($1) } }
                 .keyboardShortcut(.delete, modifiers: .command)
                 .disabled(selection.isEmpty || store.selectedView == .scheduled)

@@ -28,6 +28,8 @@ struct ComposeView: View {
     @State private var suggestion = 0
     @FocusState private var focus: Field?
     @State private var editor = EditorController()
+    /// The formatting bar (Aa in the toolbar, Format → Show Formatting).
+    @AppStorage("composeShowsFormatBar") private var showsFormatBar = false
     @State private var format = FormatState()
     /// Changed to start the editor over with the draft's text (after an encrypted draft is opened).
     @State private var editorVersion = 0
@@ -37,6 +39,8 @@ struct ComposeView: View {
     /// Asking before sending: no subject, or an attachment that's mentioned but missing. Holds the time to send at.
     @State private var checking: SendCheck?
     @AppStorage("warnBeforeSending") private var warnBeforeSending = true
+    @AppStorage("spellCheck") private var spellCheck = "typing"
+    @AppStorage("alwaysBccMyself") private var alwaysBccMyself = false
     /// The background saves to Drafts (sending and closing wait for one under way, so the two don't both make a draft).
     @State private var copy = DraftCopy()
     /// What the window says about them, under its title.
@@ -89,11 +93,13 @@ struct ComposeView: View {
                 Divider()
                 addressRow("Bcc:", $draft.bcc, .bcc)
             }
+            OutsideAddressesNote(draft: draft)
             Divider()
             row("Subject:") {
-                TextField("Subject", text: $draft.subject)
+                TextField("", text: $draft.subject)
                     .textFieldStyle(.plain)
                     .labelsHidden()
+                    .accessibilityLabel("Subject")
                     .focused($focus, equals: .subject)
             }
             if identities.count > 1 {
@@ -109,8 +115,10 @@ struct ComposeView: View {
             }
             notes
             Divider()
-            FormatBar(state: format, editor: editor)
-                .disabled(usesPGP)
+            if showsFormatBar {
+                FormatBar(state: format, editor: editor)
+                    .disabled(usesPGP)
+            }
             messageText
             if !draft.files.isEmpty || uploading > 0 {
                 Divider()
@@ -143,33 +151,13 @@ struct ComposeView: View {
         .navigationTitle(draft.subject.isEmpty ? "New Message" : draft.subject)
         .navigationSubtitle(saveState.text)
         .toolbar {
-            ToolbarItemGroup(placement: .navigation) {
-                Button {
-                    send(at: nil)
-                } label: {
-                    if busy { ProgressView().controlSize(.small) } else { Label("Send", systemImage: "paperplane.fill") }
-                }
-                .help(mayWrite ? "Send (⇧⌘D)" : "You can read this shared mailbox, but not send from it")
-                .keyboardShortcut("d", modifiers: [.command, .shift])
-                .disabled(!canSend)
-                Menu {
-                    ForEach(SnoozeTime.sendLaterChoices(), id: \.title) { choice in
-                        Button("Send \(choice.title)") { send(at: choice.date) }
-                    }
-                    Divider()
-                    Button("Send Later…") {
-                        sendAt = max(sendAt, Date.now.addingTimeInterval(3600))
-                        scheduling = true
-                    }
-                } label: {
-                    Label("Send Later", systemImage: "clock")
-                }
-                .help(mayWrite ? "Send Later" : "You can read this shared mailbox, but not send from it")
-                .disabled(!canSend)
-            }
             ToolbarItemGroup(placement: .primaryAction) {
                 if store.hasWren(draft) { wrenOptions }
                 savedReplies
+                Button { showsFormatBar.toggle() } label: {
+                    Label(showsFormatBar ? "Hide Formatting" : "Show Formatting", systemImage: "textformat")
+                }
+                .help(showsFormatBar ? "Hide Formatting" : "Show Formatting")
                 Button { openFilePanel(pictures: false) } label: { Label("Attach", systemImage: "paperclip") }
                     .help("Attach Files (⇧⌘A)")
                     .keyboardShortcut("a", modifiers: [.command, .shift])
@@ -178,6 +166,9 @@ struct ComposeView: View {
                 Button { discard() } label: { Label("Delete Draft", systemImage: "trash") }
                     .help("Delete Draft")
             }
+            // Send Later and Send at the end, each on its own, as Send is in Mail.
+            ToolbarItem(placement: .primaryAction) { sendLater }
+            ToolbarItem(placement: .primaryAction) { sendButton }
         }
         .fileImporter(isPresented: $picking, allowedContentTypes: pickable, allowsMultipleSelection: true) { picked($0) }
         .sheet(isPresented: $scheduling) {
@@ -205,7 +196,7 @@ struct ComposeView: View {
             if !Task.isCancelled { missingKeys = missing }
         }
         .confirmationDialog(checking?.title ?? "", isPresented: Binding(get: { checking != nil }, set: { if !$0 { checking = nil } }), titleVisibility: .visible, presenting: checking) { check in
-            Button(check.attachment ? "Send Without Attachment" : "Send Without Subject") { send(at: check.date, checked: true) }
+            Button(check.sendLabel) { send(at: check.date, checked: true) }
             if check.attachment { Button("Attach Files…") { openFilePanel(pictures: false) } }
             Button("Cancel", role: .cancel) {}
         } message: { check in
@@ -222,6 +213,10 @@ struct ComposeView: View {
         .onChange(of: draft.identityId) { old, new in
             guard let old, let new, old != new else { return }
             let list = identities
+            // The old From in Bcc (put there by "Automatically Bcc myself") becomes the new one.
+            if alwaysBccMyself, let oldEmail = list.first(where: { $0.id == old })?.email, let newEmail = list.first(where: { $0.id == new })?.email {
+                draft.replaceBcc(oldEmail, with: newEmail)
+            }
             let before = Draft.signatureInner(list.first { $0.id == old })
             let after = Draft.signatureInner(list.first { $0.id == new })
             // A reply or forward started without one (Settings → Signatures) doesn't get one now.
@@ -374,6 +369,35 @@ struct ComposeView: View {
         }
     }
 
+    private var sendLater: some View {
+        Menu {
+            ForEach(SnoozeTime.sendLaterChoices(), id: \.title) { choice in
+                Button("Send \(choice.title)") { send(at: choice.date) }
+            }
+            Divider()
+            Button("Send Later…") {
+                sendAt = max(sendAt, Date.now.addingTimeInterval(3600))
+                scheduling = true
+            }
+        } label: {
+            Label("Send Later", systemImage: "clock")
+        }
+        .help(mayWrite ? "Send Later" : "You can read this shared mailbox, but not send from it")
+        .disabled(!canSend)
+    }
+
+    private var sendButton: some View {
+        Button {
+            send(at: nil)
+        } label: {
+            if busy { ProgressView().controlSize(.small) } else { Label("Send", systemImage: "paperplane.fill") }
+        }
+        .help(mayWrite ? "Send (⇧⌘D)" : "You can read this shared mailbox, but not send from it")
+        .keyboardShortcut("d", modifiers: [.command, .shift])
+        .disabled(!canSend)
+        .modifier(ProminentSend())
+    }
+
     private func row<Content: View>(_ label: String, @ViewBuilder content: () -> Content) -> some View {
         HStack(spacing: 8) {
             Text(label)
@@ -398,9 +422,10 @@ struct ComposeView: View {
         }()
         let suggesting = focus == field && !suggestions.isEmpty
         return row(label) {
-            TextField(String(label.dropLast()), text: text)
+            TextField("", text: text)
                 .textFieldStyle(.plain)
                 .labelsHidden()
+                .accessibilityLabel(String(label.dropLast()))
                 .focused($focus, equals: field)
                 .onKeyPress(.downArrow) { pick(suggestion + 1) }
                 .onKeyPress(.upArrow) { pick(suggestion - 1) }
@@ -420,6 +445,9 @@ struct ComposeView: View {
                 Button("Bcc") { showBcc = true; focus = .bcc }
                     .buttonStyle(.borderless)
                     .help("Add a Bcc field")
+            }
+            if field == .to || field == .cc {
+                ContactsButton(draft: draft, text: text)
             }
         }
         // The suggestions hang below the field (lined up with it, past the label), over the rows after it.
@@ -505,7 +533,7 @@ struct ComposeView: View {
         }
     }
 
-    /// The text, showing the draft's pictures, and Edit → Insert Picture… for this window.
+    /// The text, showing the draft's pictures, and Format → Insert Picture… for this window.
     private var messageText: some View {
         RichEditor(
             html: draft.html ?? Draft.html(fromText: draft.body), startFocused: !draft.to.isEmpty, controller: editor, state: $format,
@@ -514,6 +542,11 @@ struct ComposeView: View {
         )
         .id(editorVersion)
         .focusedSceneValue(\.insertPicture, pictureCommand)
+        .focusedSceneValue(\.composeFormat, formatCommand)
+    }
+
+    private var formatCommand: ComposeFormat {
+        ComposeFormat(editor: editor, showsBar: showsFormatBar, canFormat: !busy && !usesPGP) { showsFormatBar.toggle() }
     }
 
     private var pictureCommand: InsertPicture? {
@@ -607,9 +640,14 @@ struct ComposeView: View {
             return
         }
         // Mail's reminders (Settings → General).
-        if warnBeforeSending, !checked {
-            if draft.forgotAttachment { return checking = SendCheck(date: date, attachment: true) }
-            if draft.subject.trimmingCharacters(in: .whitespaces).isEmpty { return checking = SendCheck(date: date, attachment: false) }
+        if !checked {
+            var check = SendCheck(date: date)
+            if warnBeforeSending {
+                check.attachment = draft.forgotAttachment
+                check.noSubject = draft.subject.trimmingCharacters(in: .whitespaces).isEmpty
+            }
+            if spellCheck == "send" { check.misspelled = SpellingCheck.misspelledCount(in: draft.ownText) }
+            if check.hasIssue { return checking = check }
         }
         busy = true
         error = nil
@@ -739,7 +777,18 @@ struct ComposeView: View {
     }
 }
 
-/// Edit → Insert Picture…, for the message window in front.
+/// The Send button stands out: Liquid Glass where there is any.
+struct ProminentSend: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(macOS 26, *) {
+            content.buttonStyle(.glassProminent)
+        } else {
+            content.buttonStyle(.borderedProminent)
+        }
+    }
+}
+
+/// Format → Insert Picture…, for the message window in front.
 struct InsertPicture {
     let run: () -> Void
 }
@@ -748,7 +797,7 @@ extension FocusedValues {
     @Entry var insertPicture: InsertPicture?
 }
 
-/// Edit → Insert Picture…: pictures from a file panel, into the text of the message in front.
+/// Format → Insert Picture…: pictures from a file panel, into the text of the message in front.
 struct InsertPictureCommand: View {
     @FocusedValue(\.insertPicture) private var insertPicture
 
@@ -758,13 +807,36 @@ struct InsertPictureCommand: View {
     }
 }
 
-/// A question before sending.
+/// A question before sending: what the message is missing, or may have wrong.
 struct SendCheck {
     var date: Date?
-    var attachment: Bool
-    var title: String { attachment ? "Did you mean to attach something?" : "Send without a subject?" }
+    var attachment = false
+    var noSubject = false
+    var misspelled = 0
+
+    var hasIssue: Bool { attachment || noSubject || misspelled > 0 }
+    private var count: Int { (attachment ? 1 : 0) + (noSubject ? 1 : 0) + (misspelled > 0 ? 1 : 0) }
+
+    var title: String {
+        if count > 1 { return "Send this message anyway?" }
+        if attachment { return "Did you mean to attach something?" }
+        if noSubject { return "Send without a subject?" }
+        return "Send with spelling mistakes?"
+    }
+
+    var sendLabel: String {
+        if count > 1 { return "Send Anyway" }
+        if attachment { return "Send Without Attachment" }
+        if noSubject { return "Send Without Subject" }
+        return "Send Anyway"
+    }
+
     var message: String {
-        attachment ? "Your message mentions an attachment, but nothing is attached." : "This message has no subject."
+        var lines: [String] = []
+        if attachment { lines.append("Your message mentions an attachment, but nothing is attached.") }
+        if noSubject { lines.append("This message has no subject.") }
+        if misspelled > 0 { lines.append(misspelled == 1 ? "1 word may be misspelled." : "\(misspelled) words may be misspelled.") }
+        return lines.joined(separator: "\n")
     }
 }
 
