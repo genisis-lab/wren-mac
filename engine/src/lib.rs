@@ -7,6 +7,7 @@
 uniffi::setup_scaffolding!();
 
 pub mod mbox;
+pub mod mime;
 
 /// What can go wrong in the engine, as Swift sees it (`EngineError`).
 #[derive(Debug, uniffi::Error)]

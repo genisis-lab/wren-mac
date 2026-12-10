@@ -206,8 +206,21 @@ final class PGP {
         return Opened(text: r?["text"] as? String, signature: Self.signature(r?["signature"]))
     }
 
+    /// A PGP/MIME message (its encrypted.asc part): inside is a whole MIME message, read in Rust (WrenKit's MIME).
     func decryptMIME(_ data: Data, login: String, senderKeys: [String]) async throws -> Opened {
-        try opened(await call("decryptMime", [login, data.base64EncodedString(), senderKeys]))
+        let r = try await call("decryptMime", [login, data.base64EncodedString(), senderKeys]) as? [String: Any]
+        guard let inner = (r?["data"] as? String).flatMap({ Data(base64Encoded: $0) }) else { throw Failure("The message couldn’t be decrypted") }
+        var signature = Self.signature(r?["signature"])
+        var message = MIME.read(inner)
+        // Signed, then encrypted as a second layer: what's inside is itself multipart/signed.
+        if let sig = message.files.firstIndex(where: { $0.type == "application/pgp-signature" }) {
+            let armored = String(decoding: message.files.remove(at: sig).data, as: UTF8.self)
+            if signature == nil, let signed = MIME.signedPart(of: inner) {
+                signature = try await verifyDetached(signed, signature: armored, senderKeys: senderKeys)
+                message = MIME.read(signed)
+            }
+        }
+        return Self.opened(message, signature: signature)
     }
 
     func verifyCleartext(_ armored: String, senderKeys: [String]) async throws -> Opened {
@@ -215,8 +228,17 @@ final class PGP {
         return Opened(text: r?["text"] as? String, signature: Self.signature(r?["signature"]))
     }
 
+    /// A PGP/MIME signed message: only the part whose bytes were checked is shown, never an unsigned outer wrapper.
     func verifySignedMIME(raw: Data, signature: String, senderKeys: [String]) async throws -> Opened {
-        try opened(await call("verifySignedMime", [raw.base64EncodedString(), signature, senderKeys]))
+        guard let part = MIME.signedPart(of: raw) else { throw Failure("This message’s signed part couldn’t be found") }
+        let status = try await verifyDetached(part, signature: signature, senderKeys: senderKeys)
+        return Self.opened(MIME.read(part), signature: status)
+    }
+
+    /// Whether a detached signature checks out for exactly these bytes.
+    private func verifyDetached(_ data: Data, signature: String, senderKeys: [String]) async throws -> Signature {
+        let status = try await call("verifyDetached", [data.base64EncodedString(), signature, senderKeys])
+        return Self.signature(status) ?? .unknown
     }
 
     /// An encrypted attachment (name.pgp): the file, under the name it had.
@@ -256,13 +278,8 @@ final class PGP {
         return KeyInfo(fingerprint: fingerprint, userIds: r["userIds"] as? [String] ?? [], publicKey: publicKey)
     }
 
-    private func opened(_ value: Any) throws -> Opened {
-        let r = value as? [String: Any] ?? [:]
-        let files = (r["attachments"] as? [[String: Any]] ?? []).compactMap { f -> Opened.File? in
-            guard let data = (f["data"] as? String).flatMap({ Data(base64Encoded: $0) }) else { return nil }
-            return Opened.File(name: f["filename"] as? String ?? "Attachment", type: f["contentType"] as? String ?? "application/octet-stream", data: data)
-        }
-        return Opened(text: r["text"] as? String, html: r["html"] as? String, files: files, signature: Self.signature(r["signature"]))
+    private static func opened(_ message: MIME.Message, signature: Signature?) -> Opened {
+        Opened(text: message.text, html: message.html, files: message.files.map { Opened.File(name: $0.name, type: $0.type, data: $0.data) }, signature: signature)
     }
 
     private static func orNull(_ value: String?) -> Any {

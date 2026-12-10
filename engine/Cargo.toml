@@ -2,6 +2,8 @@
 name = "wren-engine"
 version = "0.1.0"
 edition = "2021"
+# mail-parser 1.0 needs Rust 1.98.
+rust-version = "1.98"
 license = "MIT"
 description = "Wren for Mac's Rust core, used from Swift (WrenKit) through UniFFI. See docs/rust-engine.md."
 publish = false
@@ -24,6 +26,7 @@ uniffi = "0.29"
 memmap2 = "0.9"
 memchr = "2"
 chrono = { version = "0.4", default-features = false, features = ["alloc"] }
+mail-parser = { version = "1", features = ["full_encoding"] }
 
 [profile.release]
 lto = true

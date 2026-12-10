@@ -730,6 +730,192 @@ public func FfiConverterTypeMboxRange_lower(_ value: MboxRange) -> RustBuffer {
 
 
 /**
+ * A file in a message: anything that isn't its text or HTML, pictures shown inline included.
+ */
+public struct MimeFile {
+    /**
+     * The file's name from Content-Disposition or Content-Type; none when the message gives none.
+     */
+    public var filename: String?
+    /**
+     * Lowercase `type/subtype`.
+     */
+    public var contentType: String
+    public var data: Data
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * The file's name from Content-Disposition or Content-Type; none when the message gives none.
+         */filename: String?, 
+        /**
+         * Lowercase `type/subtype`.
+         */contentType: String, data: Data) {
+        self.filename = filename
+        self.contentType = contentType
+        self.data = data
+    }
+}
+
+#if compiler(>=6)
+extension MimeFile: Sendable {}
+#endif
+
+
+extension MimeFile: Equatable, Hashable {
+    public static func ==(lhs: MimeFile, rhs: MimeFile) -> Bool {
+        if lhs.filename != rhs.filename {
+            return false
+        }
+        if lhs.contentType != rhs.contentType {
+            return false
+        }
+        if lhs.data != rhs.data {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(filename)
+        hasher.combine(contentType)
+        hasher.combine(data)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeMimeFile: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> MimeFile {
+        return
+            try MimeFile(
+                filename: FfiConverterOptionString.read(from: &buf), 
+                contentType: FfiConverterString.read(from: &buf), 
+                data: FfiConverterData.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: MimeFile, into buf: inout [UInt8]) {
+        FfiConverterOptionString.write(value.filename, into: &buf)
+        FfiConverterString.write(value.contentType, into: &buf)
+        FfiConverterData.write(value.data, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMimeFile_lift(_ buf: RustBuffer) throws -> MimeFile {
+    return try FfiConverterTypeMimeFile.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMimeFile_lower(_ value: MimeFile) -> RustBuffer {
+    return FfiConverterTypeMimeFile.lower(value)
+}
+
+
+/**
+ * A message as it's shown: its text, its HTML and its files.
+ */
+public struct MimeMessage {
+    /**
+     * Every text part joined, HTML turned into text where a part has no text version.
+     */
+    public var text: String?
+    /**
+     * Every HTML part joined, text turned into HTML where a part has no HTML version.
+     */
+    public var html: String?
+    public var files: [MimeFile]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * Every text part joined, HTML turned into text where a part has no text version.
+         */text: String?, 
+        /**
+         * Every HTML part joined, text turned into HTML where a part has no HTML version.
+         */html: String?, files: [MimeFile]) {
+        self.text = text
+        self.html = html
+        self.files = files
+    }
+}
+
+#if compiler(>=6)
+extension MimeMessage: Sendable {}
+#endif
+
+
+extension MimeMessage: Equatable, Hashable {
+    public static func ==(lhs: MimeMessage, rhs: MimeMessage) -> Bool {
+        if lhs.text != rhs.text {
+            return false
+        }
+        if lhs.html != rhs.html {
+            return false
+        }
+        if lhs.files != rhs.files {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(text)
+        hasher.combine(html)
+        hasher.combine(files)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeMimeMessage: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> MimeMessage {
+        return
+            try MimeMessage(
+                text: FfiConverterOptionString.read(from: &buf), 
+                html: FfiConverterOptionString.read(from: &buf), 
+                files: FfiConverterSequenceTypeMimeFile.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: MimeMessage, into buf: inout [UInt8]) {
+        FfiConverterOptionString.write(value.text, into: &buf)
+        FfiConverterOptionString.write(value.html, into: &buf)
+        FfiConverterSequenceTypeMimeFile.write(value.files, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMimeMessage_lift(_ buf: RustBuffer) throws -> MimeMessage {
+    return try FfiConverterTypeMimeMessage.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeMimeMessage_lower(_ value: MimeMessage) -> RustBuffer {
+    return FfiConverterTypeMimeMessage.lower(value)
+}
+
+
+/**
  * What can go wrong in the engine, as Swift sees it (`EngineError`).
  */
 public enum EngineError: Swift.Error {
@@ -861,6 +1047,30 @@ fileprivate struct FfiConverterOptionString: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionData: FfiConverterRustBuffer {
+    typealias SwiftType = Data?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterData.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterData.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceString: FfiConverterRustBuffer {
     typealias SwiftType = [String]
 
@@ -903,6 +1113,31 @@ fileprivate struct FfiConverterSequenceTypeMboxRange: FfiConverterRustBuffer {
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterTypeMboxRange.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeMimeFile: FfiConverterRustBuffer {
+    typealias SwiftType = [MimeFile]
+
+    public static func write(_ value: [MimeFile], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeMimeFile.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [MimeFile] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [MimeFile]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeMimeFile.read(from: &buf))
         }
         return seq
     }
@@ -997,6 +1232,27 @@ public func mboxWithoutWrenHeaders(raw: Data) -> Data  {
     )
 })
 }
+/**
+ * The text, HTML and files of a message. What isn't a message at all reads as one with no text and no files.
+ */
+public func mimeRead(raw: Data) -> MimeMessage  {
+    return try!  FfiConverterTypeMimeMessage_lift(try! rustCall() {
+    uniffi_wren_engine_fn_func_mime_read(
+        FfiConverterData.lower(raw),$0
+    )
+})
+}
+/**
+ * RFC 3156: what a multipart/signed message signs is its first part exactly as sent, with CRLF line ends.
+ * None when the message isn't multipart/signed or the part can't be found.
+ */
+public func mimeSignedPart(raw: Data) -> Data?  {
+    return try!  FfiConverterOptionData.lift(try! rustCall() {
+    uniffi_wren_engine_fn_func_mime_signed_part(
+        FfiConverterData.lower(raw),$0
+    )
+})
+}
 
 private enum InitializationResult {
     case ok
@@ -1041,6 +1297,12 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_wren_engine_checksum_func_mbox_without_wren_headers() != 14406) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_wren_engine_checksum_func_mime_read() != 13431) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_wren_engine_checksum_func_mime_signed_part() != 4295) {
         return InitializationResult.apiChecksumMismatch
     }
 

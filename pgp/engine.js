@@ -1,9 +1,9 @@
-// Wren for Mac's PGP engine: the same OpenPGP.js and postal-mime the web app uses (genisis-lab/mail,
-// src/web/lib/pgp.ts), doing the same things. It runs in a hidden WKWebView (Sources/Wren/PGP.swift) that loads
-// nothing from the web; the app calls `wren.<name>(…)` and gets back { value } or { error }. Bytes cross as base64.
+// Wren for Mac's PGP engine: the same OpenPGP.js the web app uses (genisis-lab/mail, src/web/lib/pgp.ts), doing
+// the same things. The app reads the MIME message inside a PGP/MIME one itself, in Rust (Sources/WrenKit/MIME.swift).
+// It runs in a hidden WKWebView (Sources/Wren/PGP.swift) that loads nothing from the web; the app calls
+// `wren.<name>(…)` and gets back { value } or { error }. Bytes cross as base64.
 // Unlocked keys live only in this page's memory, until the app quits or locks them.
 import * as openpgp from 'openpgp';
-import PostalMime from 'postal-mime';
 
 const unlocked = new Map(); // sign-in → PrivateKey
 const unlockAttempts = new Map(); // sign-in → latest attempt; Lock invalidates pending decryptions too
@@ -41,22 +41,6 @@ async function signatureStatus(signatures, keys) {
   return checked[signatures.indexOf(known)] ? 'valid' : 'bad';
 }
 
-/** RFC 3156: what a multipart/signed message signs is its first part exactly as sent, with CRLF line ends. */
-function signedPart(raw) {
-  let s = '';
-  for (let i = 0; i < raw.length; i += 8192) s += String.fromCharCode(...raw.subarray(i, i + 8192));
-  const header = /^content-type:[ \t]*multipart\/signed((?:[^\r\n]|\r?\n[ \t])*)/im.exec(s);
-  const boundary = header && /boundary="?([^";\r\n]+)"?/i.exec(header[1])?.[1];
-  if (!header || !boundary) return null;
-  const delimiter = `--${boundary}`;
-  const first = s.indexOf(delimiter, header.index + header[0].length);
-  const start = first === -1 ? -1 : s.indexOf('\n', first) + 1;
-  const end = start > 0 ? s.indexOf(`\n${delimiter}`, start) : -1;
-  if (end === -1) return null;
-  const part = s.slice(start, end).replace(/\r$/, '').replace(/\r?\n/g, '\r\n');
-  return Uint8Array.from(part, (ch) => ch.charCodeAt(0));
-}
-
 async function verifyDetachedBytes(data, armoredSignature, senderKeys) {
   const signature = await openpgp.readSignature({ armoredSignature });
   const keys = await readKeys(senderKeys);
@@ -65,8 +49,6 @@ async function verifyDetachedBytes(data, armoredSignature, senderKeys) {
   const r = await openpgp.verify({ message, signature, verificationKeys: keys });
   return (await signatureStatus(r.signatures, keys)) ?? 'unknown';
 }
-
-const files = (list) => list.map((a) => ({ filename: a.filename || 'attachment', contentType: a.mimeType || 'application/octet-stream', data: toBase64(new Uint8Array(a.content)) }));
 
 async function describe(key) {
   return { fingerprint: key.getFingerprint().toUpperCase(), userIds: key.getUserIDs(), publicKey: key.toPublic().armor() };
@@ -155,20 +137,11 @@ const api = {
     return { data: toBase64(r.data), filename: r.filename || '' };
   },
 
-  /** A PGP/MIME message (its encrypted.asc part): inside is a whole MIME message, read with postal-mime. */
+  /** A PGP/MIME message (its encrypted.asc part): the MIME message inside it, which the app reads, and its signature. */
   async decryptMime(login, data, senderKeys) {
     const verificationKeys = await readKeys(senderKeys);
     const r = await openpgp.decrypt({ message: await readAnyMessage(fromBase64(data)), decryptionKeys: keyFor(login), verificationKeys, format: 'binary' });
-    let email = await PostalMime.parse(r.data, { attachmentEncoding: 'arraybuffer' });
-    // Signed, then encrypted as a second layer: what's inside is itself multipart/signed.
-    const sig = email.attachments.find((a) => a.mimeType === 'application/pgp-signature');
-    let signature = await signatureStatus(r.signatures, verificationKeys);
-    const signed = sig && !signature ? signedPart(r.data) : null;
-    if (sig && signed) {
-      signature = await verifyDetachedBytes(signed, new TextDecoder().decode(sig.content), senderKeys);
-      email = await PostalMime.parse(signed, { attachmentEncoding: 'arraybuffer' });
-    }
-    return { text: email.text ?? null, html: email.html ?? null, attachments: files(email.attachments.filter((a) => a !== sig)), signature };
+    return { data: toBase64(r.data), signature: await signatureStatus(r.signatures, verificationKeys) };
   },
 
   /** A cleartext-signed message: the text that was signed, and whether the signature checks out. */
@@ -179,13 +152,9 @@ const api = {
     return { text: message.getText(), signature: (await signatureStatus(r.signatures, keys)) ?? 'unknown' };
   },
 
-  /** A PGP/MIME signed message: only the part whose bytes were checked is shown, never an unsigned outer wrapper. */
-  async verifySignedMime(raw, signature, senderKeys) {
-    const part = signedPart(fromBase64(raw));
-    if (!part) throw new Error('This message’s signed part couldn’t be found');
-    const status = await verifyDetachedBytes(part, signature, senderKeys);
-    const email = await PostalMime.parse(part, { attachmentEncoding: 'arraybuffer' });
-    return { text: email.text ?? null, html: email.html ?? null, attachments: files(email.attachments), signature: status };
+  /** A detached signature over exactly these bytes (the signed part of a PGP/MIME message, found by the app). */
+  async verifyDetached(data, signature, senderKeys) {
+    return verifyDetachedBytes(fromBase64(data), signature, senderKeys);
   },
 };
 
