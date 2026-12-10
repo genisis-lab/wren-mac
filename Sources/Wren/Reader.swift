@@ -696,7 +696,7 @@ private struct HTMLMessageBody: View {
                 if let y { matchY = y }
                 find?.report(count, y != nil)
             },
-            look: look, showQuotes: showQuotes, fontCSS: fontCSS, quoteCSS: quoteCSS,
+            look: look, showQuotes: showQuotes, fontCSS: fontCSS, quoteCSS: look == .dark ? WebFonts.quoteCSS(dark: true) : quoteCSS,
             checkLink: { shows, url in suspect = SuspectLink(shows: shows, url: url) }
         )
         .frame(height: height)

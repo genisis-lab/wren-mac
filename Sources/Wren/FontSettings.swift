@@ -280,13 +280,30 @@ enum WebFonts {
     }
 
     /// The quote colours, to come after the look's own colours; empty when quotes aren't coloured.
-    static var quoteCSS: String {
+    static var quoteCSS: String { quoteCSS(dark: false) }
+
+    /// On a dark page the colours are lightened, so they read there and the page's dark-mode script, which turns
+    /// dark text light, leaves them as they are.
+    static func quoteCSS(dark: Bool) -> String {
         guard QuoteColors.enabled else { return "" }
-        let one = QuoteColors.hex(level: 1), two = QuoteColors.hex(level: 2), three = QuoteColors.hex(level: 3)
+        let colours = (1...3).map { level -> String in
+            let hex = QuoteColors.hex(level: level)
+            return dark ? lightened(hex) : hex
+        }
         return """
-        blockquote { border-left-color: \(one); color: \(one); }
-        blockquote blockquote { border-left-color: \(two); color: \(two); }
-        blockquote blockquote blockquote { border-left-color: \(three); color: \(three); }
+        blockquote { border-left-color: \(colours[0]); color: \(colours[0]); }
+        blockquote blockquote { border-left-color: \(colours[1]); color: \(colours[1]); }
+        blockquote blockquote blockquote { border-left-color: \(colours[2]); color: \(colours[2]); }
         """
+    }
+
+    /// "#RRGGBB" taken 45% of the way to white.
+    private static func lightened(_ hex: String) -> String {
+        guard QuoteColors.isHex(hex), let value = UInt32(hex.dropFirst(), radix: 16) else { return hex }
+        let channels = [(value >> 16) & 0xFF, (value >> 8) & 0xFF, value & 0xFF].map { channel -> Int in
+            let c = Double(channel)
+            return Int((c + (255 - c) * 0.45).rounded())
+        }
+        return String(format: "#%02X%02X%02X", channels[0], channels[1], channels[2])
     }
 }
