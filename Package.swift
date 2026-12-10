@@ -20,6 +20,10 @@ let package = Package(
             .linkedLibrary("gcc_s", .when(platforms: [.linux])),
             .linkedLibrary("util", .when(platforms: [.linux])),
             .linkedLibrary("rt", .when(platforms: [.linux])),
+            // And what SQLite (in the offline store) needs there.
+            .linkedLibrary("m", .when(platforms: [.linux])),
+            .linkedLibrary("dl", .when(platforms: [.linux])),
+            .linkedLibrary("pthread", .when(platforms: [.linux])),
         ]),
         // Its Swift bindings, written by UniFFI. WrenKit wraps them, so the app doesn't use them itself.
         .target(name: "WrenEngine", dependencies: ["wren_engineFFI"]),

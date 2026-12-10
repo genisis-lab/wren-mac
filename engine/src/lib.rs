@@ -2,12 +2,17 @@
 //! writes the bindings (Sources/WrenEngine and Sources/wren_engineFFI), and WrenKit wraps them so the app's code
 //! doesn't change. docs/rust-engine.md says which parts of the engine move here, and in what order.
 //!
-//! What's here so far: reading and writing .mbox files (`mbox`).
+//! What's here: reading and writing .mbox files (`mbox`), reading raw mail (`mime`), reading a search (`search`,
+//! shared with the web), the offline store and its search (`store`), and the parts of syncing that aren't
+//! network calls (`sync`).
 
 uniffi::setup_scaffolding!();
 
 pub mod mbox;
 pub mod mime;
+pub mod search;
+pub mod store;
+pub mod sync;
 
 /// What can go wrong in the engine, as Swift sees it (`EngineError`).
 #[derive(Debug, uniffi::Error)]

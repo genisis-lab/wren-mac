@@ -1,4 +1,5 @@
 import Foundation
+import WrenEngine
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
@@ -271,10 +272,10 @@ public actor JMAPClient {
         request.timeoutInterval = 150
         let (bytes, response) = try await http.bytes(for: request, delegate: redirects)
         try check(response, Data())
-        var event = ""
+        // The stream is read by the engine (engine/src/sync.rs), a line at a time.
+        let stream = PushStream()
         for try await line in bytes.lines {
-            if line.hasPrefix("event:") { event = line.dropFirst(6).trimmingCharacters(in: .whitespaces) }
-            else if line.hasPrefix("data:"), event == "state" { await onChange(Self.changedStates(String(line.dropFirst(5)))) }
+            if let changed = stream.line(line: line) { await onChange(changed) }
         }
     }
     #endif
@@ -282,11 +283,6 @@ public actor JMAPClient {
     /// A StateChange's accounts and their new states (RFC 8620 7.1). Wren has one state per account for every type;
     /// for other servers the Email state stands for the account.
     public static func changedStates(_ data: String) -> [String: String] {
-        guard let json = try? JSONDecoder().decode(JSON.self, from: Data(data.utf8)), let changed = json["changed"]?.object else { return [:] }
-        var out: [String: String] = [:]
-        for (account, types) in changed {
-            if let state = types["Email"]?.string ?? types["Thread"]?.string ?? types["Mailbox"]?.string { out[account] = state }
-        }
-        return out
+        pushChangedStates(data: data)
     }
 }

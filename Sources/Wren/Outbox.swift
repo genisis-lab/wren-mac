@@ -57,23 +57,18 @@ final class Outbox {
         save()
     }
 
-    private static var file: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Wren/Outbox.json")
-    }
+    /// Kept in Application Support/Wren/Waiting.sqlite; kept in Outbox.json before.
+    private static let kept = KeptList<QueuedSend>(
+        "outbox", in: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Wren"),
+        legacyFile: "Outbox.json"
+    )
 
     private static func load() -> [QueuedSend] {
-        guard let data = try? Data(contentsOf: file) else { return [] }
-        return (try? JSONDecoder().decode([QueuedSend].self, from: data)) ?? []
+        kept.load()
     }
 
     private func save() {
-        let file = Self.file
-        if waiting.isEmpty {
-            try? FileManager.default.removeItem(at: file)
-            return
-        }
-        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? JSONEncoder().encode(waiting).write(to: file, options: .atomic)
+        Self.kept.save(waiting)
     }
 }
 

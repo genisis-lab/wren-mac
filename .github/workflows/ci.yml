@@ -21,6 +21,9 @@ jobs:
           python3 -c 'import http.server, threading'
           # The Rust part first: its own tests, then the library WrenKit links, with bindings that must be current.
           cargo test --manifest-path engine/Cargo.toml
+          # The search parser on its own, and as the WebAssembly the web's server loads (genisis-lab/mail).
+          cargo test --manifest-path engine/search/Cargo.toml
+          scripts/build-search-wasm.sh
           scripts/build-engine.sh --bindings
           git diff --exit-code -- Sources/WrenEngine Sources/wren_engineFFI
           swift build --build-tests -Xlinker -L"$PWD/engine/build" 2>&1 | tee engine.log

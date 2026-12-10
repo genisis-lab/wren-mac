@@ -31,14 +31,24 @@ So Rust isn't here to replace a slow protocol stack. It's worth it for three thi
    crate (`engine/src/mime.rs`), and postal-mime has left `pgp.js`. OpenPGP.js still decrypts and checks
    signatures. Raw Source shows the bytes as they arrived, and an `.eml` file is imported by the mbox code,
    so neither needed a parser of its own.
-3. **Search words:** `SearchQuery.swift` is a copy of the web's `src/server/mail/search.ts`. One Rust
-   parser, also built as WebAssembly for the web, would read every search the same way in both. This one
-   needs a change in genisis-lab/mail too.
-4. **Offline store and local search:** the cache is JSON files today (`MailCache`). SQLite with a full-text
-   index, in Rust, would let search work offline and open big mailboxes faster.
-5. **Sync (only for another app):** the JMAP client, `Email/changes`, the push stream and the offline queue
-   (`Outbox`, `QueuedChange`). URLSession does this well on the Mac, so it moves only if a Windows, Linux or
-   iOS app is planned.
+3. **Search words** (done third, with 4 and 5): one parser, the `wren-search` crate (`engine/search`), reads
+   every search the same way on the Mac and on the web. It has no dependencies, so it builds to a small
+   WebAssembly file with no imports (`scripts/build-search-wasm.sh`), which genisis-lab/mail keeps next to
+   its `search.ts`. The engine wraps it for Swift (`engine/src/search.rs`), and `SearchQuery.swift` now only
+   turns its words into JMAP filters, as `search.ts` turns them into SQL. Dates read `YYYY/MM/DD`,
+   `YYYY-MM-DD`, `MM/DD/YYYY` and ISO 8601 times (UTC when no zone is given), and a day that doesn't exist,
+   like 2026/02/30, is dropped rather than rolled over.
+4. **Offline store and local search** (done fourth): `MailCache` keeps its data in SQLite (`Mail.sqlite`)
+   through `engine/src/store.rs` instead of JSON files, and indexes each list's rows with FTS5. When the
+   server can't be reached, a search runs on the Mac over the mail that's been opened before, and the words
+   it can't check offline (`cc:`, `bcc:`, `larger:`, `smaller:`, `filename:`, `deliveredto:`, `category:`,
+   `has:package`) are shown as unsearchable. Old JSON files move in the first time and are removed. The
+   offline queue (`Outbox`, `QueuedChange`) is kept in `Waiting.sqlite` the same way (`KeptList`).
+5. **Sync** (done fifth): the parts of sync that are rules rather than networking are in Rust
+   (`engine/src/sync.rs`): following `Email/changes` page by page and tidying the result, reading the push
+   stream's lines and which states changed, and the offline queue's storage. The engine does no networking
+   itself ("sans-IO"): Swift still makes every request with URLSession and hands the replies over, so the Mac
+   keeps its proxy, certificate and background rules, and another app only has to bring its own HTTP.
 
 Later, and only as its own decision: PGP itself (OpenPGP.js in a web view today) could move to
 [rPGP](https://github.com/rpgp/rpgp). It's the largest and most security-sensitive part.
@@ -59,3 +69,5 @@ Sparkle updates and the admin panel.
   `Sources/wren_engineFFI` (C). They're committed, so a build needs only Rust, not uniffi-bindgen. CI writes
   them again and fails if they changed, because bindings that don't match the library stop the app at launch.
 - `swift test` needs the library's folder: `swift test -Xlinker -L"$PWD/engine/build"`.
+- `scripts/build-search-wasm.sh [path]` builds `engine/build/wren-search.wasm` and can copy it to a path,
+  such as `../mail/src/server/mail/wren-search.wasm`. CI builds it and tests the crate on its own.

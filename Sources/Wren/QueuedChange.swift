@@ -1,4 +1,5 @@
 import Foundation
+import WrenKit
 
 /// A change to some conversations made while the server couldn't be reached: kept on this Mac (so it survives
 /// quitting) and sent when the connection is back. What it does is worked out again then, from the server's mail.
@@ -33,21 +34,17 @@ struct QueuedChange: Codable, Equatable, Identifiable {
         self.whole = whole ? true : nil
     }
 
-    private static var file: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Wren/Waiting.json")
-    }
+    /// Kept with the messages waiting to send (Application Support/Wren/Waiting.sqlite); kept in Waiting.json before.
+    private static let kept = KeptList<QueuedChange>(
+        "changes", in: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Wren"),
+        legacyFile: "Waiting.json"
+    )
 
     static func load() -> [QueuedChange] {
-        guard let data = try? Data(contentsOf: file) else { return [] }
-        return (try? JSONDecoder().decode([QueuedChange].self, from: data)) ?? []
+        kept.load()
     }
 
     static func save(_ list: [QueuedChange]) {
-        if list.isEmpty {
-            try? FileManager.default.removeItem(at: file)
-            return
-        }
-        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? JSONEncoder().encode(list).write(to: file, options: .atomic)
+        kept.save(list)
     }
 }

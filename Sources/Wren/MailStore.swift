@@ -784,6 +784,8 @@ final class MailStore {
         let typed = search
         let searching = !typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let everywhere = searchingEverywhere
+        // What an offline search couldn't search by (the lists kept don't have it).
+        var offlineUnsearchable: [String] = []
         if !everywhere, MailView(id: ref.mailbox) == .scheduled, let login = login(ref.login) {
             // Scheduled isn't a search: it's the messages waiting to go out (kept for its count and for Stop Sending
             // and Edit), all of them, or those whose subject or recipients have the words typed.
@@ -824,6 +826,16 @@ final class MailStore {
                     rows += withQueued(cached.conversations, in: place).map { ($0, place) }
                     total += cached.total
                     loaded = true
+                } else if searching, filter == .none, query.category == nil, query.keyword == nil, !query.nudged,
+                          let found = login.cache.search(
+                              typed.trimmingCharacters(in: .whitespacesAndNewlines), account: query.account, mailboxes: login.mailboxes[query.account] ?? [],
+                              in: query.place?.mailbox, excluding: query.excluding, unreadOnly: unreadOnly, limit: limit
+                          ) {
+                    // Offline and searching: what the search finds among the lists kept on this Mac.
+                    rows += found.list.conversations.map { ($0, query.place ?? folderPlace(of: $0.email, login: login, account: query.account)) }
+                    total += found.list.total
+                    offlineUnsearchable += found.unsupported.filter { !offlineUnsearchable.contains($0) }
+                    loaded = true
                 }
             }
         }
@@ -847,7 +859,8 @@ final class MailStore {
         conversations = rows.map(\.conversation)
         rowPlaces = Dictionary(rows.map { ($0.conversation.id, $0.place) }, uniquingKeysWith: { a, _ in a })
         self.total = total
-        unsearchable = searching ? SearchQuery(typed, mailboxes: []).unsupported : []
+        let unsupported = SearchQuery(typed, mailboxes: []).unsupported
+        unsearchable = searching ? unsupported + offlineUnsearchable.filter { !unsupported.contains($0) } : []
         refreshTabCounts()
         // "Select all" takes in rows that come later (more of the list, new mail), until the list shows something else.
         if selectingAll {

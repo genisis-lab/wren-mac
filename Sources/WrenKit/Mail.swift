@@ -1,4 +1,5 @@
 import Foundation
+import WrenEngine
 
 /// What the message list shows of each conversation.
 let listProperties: JSON = ["threadId", "mailboxIds", "keywords", "from", "to", "subject", "receivedAt", "preview", "hasAttachment"]
@@ -158,20 +159,22 @@ extension JMAPClient {
     /// What changed in an account's mail since a state (Email/changes, RFC 8620 5.2), following `hasMoreChanges` to
     /// the end. Throws `cannotCalculateChanges` when the state is too old; then load again from the start.
     public func emailChanges(account: String, since state: String) async throws -> EmailChanges {
-        var out = EmailChanges(newState: state)
-        var since = state
-        for _ in 0..<20 {
-            let r = try await call([("Email/changes", ["accountId": .string(account), "sinceState": .string(since), "maxChanges": 500])])
-            out.created += (r[0]["created"]?.array ?? []).compactMap(\.string)
-            out.updated += (r[0]["updated"]?.array ?? []).compactMap(\.string)
-            out.destroyed += (r[0]["destroyed"]?.array ?? []).compactMap(\.string)
+        // The pages are followed, and tidied, by the engine (engine/src/sync.rs); the calls are made here.
+        let follow = ChangesFollower(since: state)
+        while true {
+            let r = try await call([("Email/changes", ["accountId": .string(account), "sinceState": .string(follow.since()), "maxChanges": 500])])
             guard let next = r[0]["newState"]?.string else { throw JMAPError.badResponse }
-            since = next
-            out.newState = next
-            if r[0]["hasMoreChanges"]?.bool != true { return out.tidied() }
+            func ids(_ key: String) -> [String] { (r[0][key]?.array ?? []).compactMap(\.string) }
+            switch follow.read(created: ids("created"), updated: ids("updated"), destroyed: ids("destroyed"), newState: next, hasMore: r[0]["hasMoreChanges"]?.bool == true) {
+            case .more:
+                continue
+            case .done(let changes):
+                return EmailChanges(created: changes.created, updated: changes.updated, destroyed: changes.destroyed, newState: changes.newState)
+            case .tooMany:
+                // Far too much changed to follow one by one.
+                throw JMAPError.method("cannotCalculateChanges", nil)
+            }
         }
-        // Far too much changed to follow one by one.
-        throw JMAPError.method("cannotCalculateChanges", nil)
     }
 
     /// Some messages as the list shows them (no bodies).
@@ -449,16 +452,8 @@ public struct EmailChanges: Sendable, Equatable {
 
     /// Across several pages an id can show up more than once: made then changed is made, anything deleted is deleted.
     func tidied() -> EmailChanges {
-        func unique(_ ids: [String]) -> [String] {
-            var seen = Set<String>()
-            return ids.filter { seen.insert($0).inserted }
-        }
-        var out = self
-        let gone = Set(destroyed), made = Set(created)
-        out.created = unique(created.filter { !gone.contains($0) })
-        out.updated = unique(updated.filter { !gone.contains($0) && !made.contains($0) })
-        out.destroyed = unique(destroyed)
-        return out
+        let t = WrenEngine.tidied(changes: EmailChangeSet(created: created, updated: updated, destroyed: destroyed, newState: newState))
+        return EmailChanges(created: t.created, updated: t.updated, destroyed: t.destroyed, newState: t.newState)
     }
 }
 
