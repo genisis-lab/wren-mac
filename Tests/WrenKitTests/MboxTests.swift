@@ -59,6 +59,29 @@ final class MboxTests: XCTestCase {
         XCTAssertEqual(Mbox.splitLabels("Inbox,\"Work, 2024\""), ["Inbox", "Work, 2024"])
     }
 
+    func testCRLFHeadersAreRead() {
+        // Google Takeout writes CRLF line ends: each header is its own line, also when the message isn't LF.
+        let message = Mbox.describe(Data("X-Gmail-Labels: Inbox,Unread,Bills\r\nDate: Tue, 3 Nov 2026 10:00:00 +0000\r\n\r\nx".utf8))
+        XCTAssertEqual(message.folder, "inbox")
+        XCTAssertEqual(message.labels, ["Bills"])
+        XCTAssertEqual(message.keywords, [:])
+        XCTAssertEqual(message.receivedAt, Date(timeIntervalSince1970: 1_793_700_000))
+    }
+
+    func testFilesAreReadWithoutLoadingThem() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("Mail.mbox")
+        let file = Mbox.entry(raw: Data("Subject: a\n\nx\n".utf8), sender: "a@b", date: Date()) + Mbox.entry(raw: Data("Subject: b\n\ny\n".utf8), sender: "a@b", date: Date())
+        try file.write(to: url)
+        XCTAssertEqual(try Mbox.ranges(ofFile: url), Mbox.ranges(in: file))
+        XCTAssertEqual(try Mbox.ranges(ofFile: url).count, 2)
+        try Data().write(to: url)
+        XCTAssertEqual(try Mbox.ranges(ofFile: url), [])
+        XCTAssertThrowsError(try Mbox.ranges(ofFile: folder.appendingPathComponent("missing")))
+    }
+
     func testWrenHeadersReplaceOldOnes() {
         let raw = Data("X-Wren-Folder: inbox\r\nX-Wren-Labels: Old,\r\n Folded\r\nSubject: s\r\nx-wren-flags: seen\r\n\r\nX-Wren-Folder: in the body stays\r\n".utf8)
         let tagged = Mbox.withWrenHeaders(raw, folder: "archive", keywords: ["$seen": true, "$flagged": true], labels: ["A, B", "C"])

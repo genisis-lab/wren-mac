@@ -1,0 +1,30 @@
+[package]
+name = "wren-engine"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Wren for Mac's Rust core, used from Swift (WrenKit) through UniFFI. See docs/rust-engine.md."
+publish = false
+
+[lib]
+name = "wren_engine"
+# staticlib: linked into WrenKit and the app. cdylib: only so uniffi-bindgen can read the API out of it.
+crate-type = ["lib", "staticlib", "cdylib"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "uniffi-bindgen.rs"
+required-features = ["bindgen"]
+
+[features]
+bindgen = ["uniffi/cli"]
+
+[dependencies]
+uniffi = "0.29"
+memmap2 = "0.9"
+memchr = "2"
+chrono = { version = "0.4", default-features = false, features = ["alloc"] }
+
+[profile.release]
+lto = true
+codegen-units = 1

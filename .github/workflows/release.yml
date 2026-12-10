@@ -44,7 +44,9 @@ jobs:
       - name: Test the mail engine
         run: |
           python3 -c 'import http.server, threading'
-          swift test
+          cargo test --manifest-path engine/Cargo.toml
+          scripts/build-engine.sh
+          swift test -Xlinker -L"$PWD/engine/build"
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
