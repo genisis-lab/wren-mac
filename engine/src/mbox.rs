@@ -126,7 +126,8 @@ pub fn unquote(p: &[u8]) -> Vec<u8> {
 }
 
 /// Labels Gmail adds itself, which say where a message is rather than being labels of the person's own.
-const GMAIL_SYSTEM: [&str; 11] = ["inbox", "sent", "trash", "spam", "starred", "important", "unread", "opened", "archived", "drafts", "chat"];
+const GMAIL_SYSTEM: [&str; 11] =
+    ["inbox", "sent", "trash", "spam", "starred", "important", "unread", "opened", "archived", "drafts", "chat"];
 
 /// What a raw message's headers say: its folder and labels, its date, and whether it was read, starred or important.
 /// Only the first 64 KB are read.
@@ -143,7 +144,11 @@ pub fn describe(raw: &[u8]) -> MboxHeaders {
     };
     if let Some(folder) = h.get("x-wren-folder").map(|f| f.to_lowercase()).filter(|f| !f.is_empty()) {
         message.skipped = folder == "drafts";
-        message.folder = Some(if ["inbox", "sent", "archive", "spam", "trash"].contains(&folder.as_str()) { folder } else { "archive".into() });
+        message.folder = Some(if ["inbox", "sent", "archive", "spam", "trash"].contains(&folder.as_str()) {
+            folder
+        } else {
+            "archive".into()
+        });
         if let Some(flags) = h.get("x-wren-flags") {
             let flags = flags.to_lowercase();
             let set: Vec<&str> = flags.split([' ', ',', '\t']).filter(|s| !s.is_empty()).collect();
@@ -157,7 +162,8 @@ pub fn describe(raw: &[u8]) -> MboxHeaders {
         let has: Vec<String> = labels.iter().map(|l| l.to_lowercase()).collect();
         let has = |name: &str| has.iter().any(|l| l == name);
         message.skipped = has("chat") || has("drafts");
-        message.folder = Some(["trash", "spam", "inbox", "sent"].into_iter().find(|f| has(f)).unwrap_or("archive").into());
+        message.folder =
+            Some(["trash", "spam", "inbox", "sent"].into_iter().find(|f| has(f)).unwrap_or("archive").into());
         message.seen = !has("unread");
         message.flagged = has("starred");
         message.important = has("important");
@@ -301,14 +307,24 @@ pub fn entry(raw: &[u8], sender: &str, date: i64) -> Vec<u8> {
 /// The headers the web's export adds (X-Wren-Folder, -Flags, -Labels), put on top of a message so it imports back as
 /// it was (replacing any an earlier export added). `folder` is the web's name for it: inbox, sent, archive, spam,
 /// trash or drafts.
-pub fn with_wren_headers(raw: &[u8], folder: &str, seen: bool, flagged: bool, important: bool, labels: &[String]) -> Vec<u8> {
+pub fn with_wren_headers(
+    raw: &[u8],
+    folder: &str,
+    seen: bool,
+    flagged: bool,
+    important: bool,
+    labels: &[String],
+) -> Vec<u8> {
     let flags: Vec<&str> = [(seen, "seen"), (flagged, "starred"), (important, "important")]
         .into_iter()
         .filter_map(|(on, name)| on.then_some(name))
         .collect();
     let mut extra = format!("X-Wren-Folder: {folder}\nX-Wren-Flags: {}\n", flags.join(" "));
     if !labels.is_empty() {
-        let names: Vec<String> = labels.iter().map(|l| if l.contains(',') { format!("\"{}\"", l.replace('"', "")) } else { l.clone() }).collect();
+        let names: Vec<String> = labels
+            .iter()
+            .map(|l| if l.contains(',') { format!("\"{}\"", l.replace('"', "")) } else { l.clone() })
+            .collect();
         extra += &format!("X-Wren-Labels: {}\n", names.join(", "));
     }
     let mut out = extra.into_bytes();
@@ -412,7 +428,14 @@ pub fn mbox_entry(raw: Vec<u8>, sender: String, date: i64) -> Vec<u8> {
 }
 
 #[uniffi::export]
-pub fn mbox_with_wren_headers(raw: Vec<u8>, folder: String, seen: bool, flagged: bool, important: bool, labels: Vec<String>) -> Vec<u8> {
+pub fn mbox_with_wren_headers(
+    raw: Vec<u8>,
+    folder: String,
+    seen: bool,
+    flagged: bool,
+    important: bool,
+    labels: Vec<String>,
+) -> Vec<u8> {
     with_wren_headers(&raw, &folder, seen, flagged, important, &labels)
 }
 
