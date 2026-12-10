@@ -492,6 +492,7 @@
 			isa = PBXNativeTarget;
 			buildConfigurationList = BD9C8616BC58FB6D032F5FBE /* Build configuration list for PBXNativeTarget "Wren" */;
 			buildPhases = (
+				3B1805B455DE5B5774792F3C /* Build the Rust engine */,
 				D8A012A995E4CA8B76B6DA13 /* Sources */,
 				D8A8B7C77EAFEC29CC99A908 /* Resources */,
 				3181BCC78E99E65879F4D9A2 /* Frameworks */,
@@ -577,6 +578,28 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		3B1805B455DE5B5774792F3C /* Build the Rust engine */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Build the Rust engine";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "\"$SRCROOT/scripts/build-engine.sh\"";
+		};
+/* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
 		39E6974A5BD12DFE0273558C /* Sources */ = {
@@ -748,11 +771,13 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = Wren.entitlements;
 				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				INFOPLIST_FILE = Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
+				LIBRARY_SEARCH_PATHS = "$(inherited) $(PROJECT_DIR)/engine/build";
 				PRODUCT_BUNDLE_IDENTIFIER = "io.github.genisis-lab.wren";
 				PRODUCT_NAME = Wren;
 				SDKROOT = macosx;
@@ -932,11 +957,13 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = Wren.entitlements;
 				COMBINE_HIDPI_IMAGES = YES;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				INFOPLIST_FILE = Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
 				);
+				LIBRARY_SEARCH_PATHS = "$(inherited) $(PROJECT_DIR)/engine/build";
 				PRODUCT_BUNDLE_IDENTIFIER = "io.github.genisis-lab.wren";
 				PRODUCT_NAME = Wren;
 				SDKROOT = macosx;
