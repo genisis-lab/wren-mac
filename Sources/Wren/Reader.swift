@@ -635,6 +635,7 @@ private struct HTMLMessageBody: View {
     @Environment(\.find) private var find
     @Environment(\.colorScheme) private var colorScheme
     @AppStorage(ReaderTextSize.key) private var textSize = 1.0
+    @AppStorage("darkAllMessages") private var darkAll = false
     @State private var height: CGFloat = 80
     /// Where Find's current match is, from the top of the message.
     @State private var matchY: CGFloat = 0
@@ -645,7 +646,7 @@ private struct HTMLMessageBody: View {
 
     private var dark: Bool { colorScheme == .dark }
     /// Designed mail keeps its white paper; in dark mode other mail goes dark, unless switched.
-    private var paper: Bool { dark ? paperChoice ?? designed : designed }
+    private var paper: Bool { dark ? paperChoice ?? (designed && !darkAll) : designed }
     private var look: MessageWebView.Look { paper ? .paper : dark ? .dark : .light }
 
     var body: some View {

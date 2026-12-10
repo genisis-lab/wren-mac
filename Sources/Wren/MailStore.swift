@@ -956,8 +956,26 @@ final class MailStore {
         guard threadId == id else { return }
         let unread = thread.filter(\.isUnread)
         unreadWhenOpened.formUnion(unread.map(\.id))
-        if !unread.isEmpty { await markRead(unread) }
+        if unread.isEmpty { return }
+        switch Self.markReadWhen {
+        case "never":
+            return
+        case "delay":
+            try? await Task.sleep(for: .seconds(3))
+            // Closed or changed during the wait: stays unread.
+            guard threadId == id else { return }
+            await markRead(thread.filter(\.isUnread))
+        default:
+            await markRead(unread)
+        }
     }
+
+    /// Settings → Viewing → Mark messages as read: "open" (default), "delay" or "never".
+    static var markReadWhen: String { UserDefaults.standard.string(forKey: "markReadWhen") ?? "open" }
+    /// Settings → Viewing: select the next row after archiving or deleting.
+    static var selectsNextAfterRemove: Bool { UserDefaults.standard.object(forKey: "selectNextAfterRemove") as? Bool ?? true }
+    /// Settings → Viewing: "trash" (default) or "archive".
+    static var deleteGoesTo: String { UserDefaults.standard.string(forKey: "deleteGoesTo") ?? "trash" }
 
     private func loadThread(_ id: String) async {
         guard let place = threadPlace, let login = login(place.login) else { return }
@@ -1200,10 +1218,16 @@ final class MailStore {
 
     /// To the Trash; in the Trash, delete for good after asking.
     func trash(_ ids: Set<String>, in place: MailboxRef? = nil) async {
+        let toArchive = Self.deleteGoesTo == "archive"
         // From a conversation window, never from the Trash itself (it has no Delete Forever).
-        if let place { return await move(ids, in: place, to: "trash", actionName: "Move to Trash") }
+        if let place {
+            let role = mailbox(place)?.role
+            if toArchive, role != "archive", role != "trash", role != "scheduled" { return await archive(ids, in: place) }
+            return await move(ids, in: place, to: "trash", actionName: "Move to Trash")
+        }
         // Mail waiting to go out is stopped, not moved.
         guard selectedView != .scheduled else { return }
+        if toArchive, !deletesForever, currentRole != "archive" { return await archive(ids) }
         if deletesForever {
             deletingAll = isAll(ids)
             confirmingDelete = ids
@@ -1638,7 +1662,7 @@ final class MailStore {
         withAnimation(Self.motion) { conversations.removeAll { ids.contains($0.id) } }
         total = max(0, total - ids.count)
         selectedThreads.subtract(ids)
-        if selectedThreads.isEmpty, let next { selectedThreads = [next] }
+        if selectedThreads.isEmpty, Self.selectsNextAfterRemove, let next { selectedThreads = [next] }
     }
 
     /// A critically damped spring, or none when Reduce Motion is on.
