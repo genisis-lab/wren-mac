@@ -2146,7 +2146,16 @@ final class MailStore {
 
     /// Settings → General → Notifications.
     static var notifiesNewMail: Bool { UserDefaults.standard.object(forKey: "notifyNewMail") as? Bool ?? true }
-    static var notificationSound: Bool { UserDefaults.standard.object(forKey: "notificationSound") as? Bool ?? true }
+    /// "none", "default" or the name of a system sound; the old on/off switch decides when this was never chosen.
+    static var newMailSound: String {
+        if let chosen = UserDefaults.standard.string(forKey: "newMailSound") { return chosen }
+        let old = UserDefaults.standard.object(forKey: "notificationSound") as? Bool ?? true
+        return old ? "default" : "none"
+    }
+    /// "inbox", "primary" or "contacts".
+    static var notifyScope: String { UserDefaults.standard.string(forKey: "notifyScope") ?? "inbox" }
+    /// "inboxes" or "none".
+    static var dockBadgeScope: String { UserDefaults.standard.string(forKey: "dockBadgeScope") ?? "inboxes" }
 
     /// A sign-in's Wren settings as they are on the server now, if it shares them with apps.
     func preferences(_ login: Login) async throws -> Preferences? {
@@ -2262,8 +2271,8 @@ final class MailStore {
     var unreadInInboxes: Int { inboxes.compactMap { mailbox($0) }.map(\.unreadThreads).reduce(0, +) }
 
     /// Unread conversations in every sign-in's Inbox: on the Dock icon, and in the widget when there's an App Group for it.
-    private func updateDockBadge() {
-        NSApp.dockTile.badgeLabel = Mailbox.countText(unreadInInboxes)
+    func updateDockBadge() {
+        NSApp.dockTile.badgeLabel = Self.dockBadgeScope == "none" ? nil : Mailbox.countText(unreadInInboxes)
         let mail = UnreadMail(inboxes: inboxes.compactMap { ref in
             guard let login = login(ref.login), let account = login.accounts.first(where: { $0.id == ref.account }) else { return nil }
             return .init(name: account.isPersonal ? login.username : account.name, unread: mailbox(ref)?.unreadThreads ?? 0)
@@ -2317,6 +2326,26 @@ final class MailStore {
         }
     }
 
+    /// Which of the new messages the "New message notifications" setting lets through.
+    private func emailsToNotify(_ fresh: [Email], login: Login, inbox: MailboxRef) async -> [Email] {
+        switch Self.notifyScope {
+        case "primary":
+            guard !fresh.isEmpty, tabsAvailable(in: inbox),
+                  let page = try? await login.client.conversations(account: inbox.account, mailbox: inbox.mailbox, unreadOnly: true, category: InboxTab.primary.rawValue, nudged: false, limit: 20)
+            else { return fresh }
+            let primary = Set(page.list.map(\.email.id))
+            return fresh.filter { primary.contains($0.id) }
+        case "contacts":
+            guard !fresh.isEmpty, let personal = login.personal, personal.capabilities.contains(Capability.contacts),
+                  let saved = try? await login.client.savedContacts(account: personal.id)
+            else { return fresh }
+            let known = Set(saved.filter(\.saved).map { $0.email.lowercased() })
+            return fresh.filter { email in (email.from ?? []).contains { known.contains($0.email.lowercased()) } }
+        default:
+            return fresh
+        }
+    }
+
     /// A notification for each new unread message in a sign-in's Inbox.
     private func notifyNewMail(_ login: Login) async {
         guard let personal = login.personal, let inbox = login.ref(role: "inbox", in: personal.id),
@@ -2335,12 +2364,16 @@ final class MailStore {
         let known = login.announced
         login.announced = (known ?? []).union(unread.map(\.id))
         guard let known, Self.notifiesNewMail else { return }
-        for email in unread where !known.contains(email.id) {
+        let fresh = unread.filter { !known.contains($0.id) }
+        let wanted = await emailsToNotify(fresh, login: login, inbox: inbox)
+        let sound = Self.newMailSound
+        if !wanted.isEmpty, sound != "none", sound != "default" { NSSound(named: NSSound.Name(sound))?.play() }
+        for email in wanted {
             let content = UNMutableNotificationContent()
             content.title = email.from?.first?.displayName ?? "New Message"
             content.subtitle = logins.count > 1 ? "\(login.username) · \(email.subject ?? "")" : email.subject ?? ""
             content.body = email.preview ?? ""
-            content.sound = Self.notificationSound ? .default : nil
+            content.sound = sound == "default" ? .default : nil
             content.categoryIdentifier = Self.newMail.identifier
             content.threadIdentifier = email.threadId
             // Clicking it opens the conversation; its buttons are in notificationAction (both from AppDelegate).

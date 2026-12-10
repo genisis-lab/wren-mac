@@ -21,6 +21,9 @@ struct SettingsView: View {
                     .tabItem { Label("Junk", systemImage: "xmark.bin") }
                     .tag("junk")
             }
+            FontsSettings()
+                .tabItem { Label("Fonts & Colors", systemImage: "textformat") }
+                .tag("fonts")
             ViewingSettings()
                 .tabItem { Label("Viewing", systemImage: "eyeglasses") }
                 .tag("viewing")
@@ -48,7 +51,7 @@ struct SettingsView: View {
                 .tag("encryption")
         }
         // Wide enough for every tab's button, so none hides behind the toolbar's ».
-        .frame(width: 780)
+        .frame(width: 860)
     }
 }
 
@@ -56,7 +59,9 @@ struct GeneralSettings: View {
     @Environment(MailStore.self) private var store
     @State private var current = GeneralSettings.defaultApp
     @AppStorage("notifyNewMail") private var notifyNewMail = true
-    @AppStorage("notificationSound") private var notificationSound = true
+    @AppStorage("notifyScope") private var notifyScope = "inbox"
+    @AppStorage("newMailSound") private var newMailSound = MailStore.newMailSound
+    @AppStorage("dockBadgeScope") private var dockBadgeScope = "inboxes"
     @AppStorage("keyboardShortcuts") private var keyboardShortcuts = true
     private let updates = Updates.shared
 
@@ -84,8 +89,8 @@ struct GeneralSettings: View {
                 .foregroundStyle(.secondary)
             Section("Notifications") {
                 Toggle("Show a notification when new mail arrives", isOn: $notifyNewMail)
-                Toggle("Play a sound", isOn: $notificationSound)
-                    .disabled(!notifyNewMail)
+                notifyScopePicker
+                soundPicker
                 HStack {
                     Text("macOS also asks whether Wren may show notifications.")
                         .font(.caption)
@@ -95,6 +100,9 @@ struct GeneralSettings: View {
                         if let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension") { NSWorkspace.shared.open(url) }
                     }
                 }
+            }
+            Section("Dock") {
+                dockPicker
             }
             Section("Updates") {
                 Toggle("Automatically check for updates", isOn: Binding(
@@ -118,6 +126,66 @@ struct GeneralSettings: View {
         .formStyle(.grouped)
         .fixedSize(horizontal: false, vertical: true)
     }
+
+    private var notifyScopePicker: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Picker("New message notifications", selection: $notifyScope) {
+                Text("Inbox").tag("inbox")
+                Text("Primary tab only").tag("primary")
+                Text("People in my Contacts").tag("contacts")
+            }
+            .disabled(!notifyNewMail)
+            Text("Primary tab only applies when Inbox tabs are on.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private var soundPicker: some View {
+        Picker("New messages sound", selection: soundChoice) {
+            Text("None").tag("none")
+            Text("Default").tag("default")
+            Divider()
+            ForEach(GeneralSettings.systemSounds, id: \.self) { name in
+                Text(name).tag(name)
+            }
+        }
+        .disabled(!notifyNewMail)
+    }
+
+    /// Choosing a sound plays it.
+    private var soundChoice: Binding<String> {
+        Binding(
+            get: { newMailSound },
+            set: { choice in
+                newMailSound = choice
+                if choice != "none", choice != "default" { NSSound(named: NSSound.Name(choice))?.play() }
+            }
+        )
+    }
+
+    private var dockPicker: some View {
+        Picker("Dock unread count", selection: dockChoice) {
+            Text("Inboxes").tag("inboxes")
+            Text("None").tag("none")
+        }
+    }
+
+    private var dockChoice: Binding<String> {
+        Binding(
+            get: { dockBadgeScope },
+            set: { choice in
+                dockBadgeScope = choice
+                UserDefaults.standard.set(choice, forKey: "dockBadgeScope")
+                store.updateDockBadge()
+            }
+        )
+    }
+
+    private static let systemSounds: [String] = [
+        "Basso", "Blow", "Bottle", "Frog", "Funk", "Glass", "Hero",
+        "Morse", "Ping", "Pop", "Purr", "Sosumi", "Submarine", "Tink",
+    ]
 
     private func makeDefault() {
         Task {

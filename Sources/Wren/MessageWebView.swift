@@ -36,6 +36,8 @@ struct MessageWebView: NSViewRepresentable {
     var look: Look = .paper
     /// Whether the quotes `Quotes.mark` marked show ("•••").
     var showQuotes = false
+    /// What the Fonts & Colors settings add to the page (`WebFonts.signature`): the page loads again when it changes.
+    var styleSignature = ""
     /// A link whose text names another site, to check before it opens: the site its text names, and where it goes.
     var checkLink: ((_ shows: String, _ url: URL) -> Void)? = nil
 
@@ -286,11 +288,13 @@ struct MessageWebView: NSViewRepresentable {
         img { max-width: 100%; height: auto; }
         table { max-width: 100%; }
         pre { white-space: pre-wrap; }
+        \(WebFonts.css())
         blockquote { margin: 0 0 0 4px; padding-left: 12px; border-left: 2px solid #c7c7cc; color: #555; }
         mark.wren-find { background: #ffe45c; color: #000; border-radius: 2px; }
         mark.wren-find.current { background: #ff9f0a; }
         html:not(.wren-show-quotes) [\(Quotes.marker)] { display: none !important; }
         \(colours(look))
+        \(WebFonts.quoteCSS)
         </style></head><body><div id="wren-fit"><div id="wren-message">\(html)</div></div></body></html>
         """
     }
@@ -326,7 +330,7 @@ struct MessageWebView: NSViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, WKNavigationDelegate, WKURLSchemeHandler, WKScriptMessageHandler {
         var parent: MessageWebView
-        private var loaded: (html: String, allowRemote: Bool, look: Look, imageOrigin: String?)?
+        private var loaded: (html: String, allowRemote: Bool, look: Look, imageOrigin: String?, style: String)?
         private var stopped = Set<ObjectIdentifier>()
         /// The page has finished loading, what Find last marked in it, and whether its folded quotes show.
         private var ready = false
@@ -339,8 +343,8 @@ struct MessageWebView: NSViewRepresentable {
 
         /// Load the message, unless it's already showing as asked.
         func load(into view: WKWebView) {
-            if let loaded, loaded.html == parent.html, loaded.allowRemote == parent.allowRemote, loaded.look == parent.look, loaded.imageOrigin == parent.imageOrigin { return }
-            loaded = (parent.html, parent.allowRemote, parent.look, parent.imageOrigin)
+            if let loaded, loaded.html == parent.html, loaded.allowRemote == parent.allowRemote, loaded.look == parent.look, loaded.imageOrigin == parent.imageOrigin, loaded.style == parent.styleSignature { return }
+            loaded = (parent.html, parent.allowRemote, parent.look, parent.imageOrigin, parent.styleSignature)
             ready = false
             found = nil
             pageShowsQuotes = parent.quotesShown
