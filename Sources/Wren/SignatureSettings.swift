@@ -37,7 +37,6 @@ struct SignatureSettings: View {
             } else if let login, saved != nil {
                 nameSection(login)
                 signatureSection(login)
-                statusRow
             } else if let error {
                 Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red)
             } else {
@@ -132,21 +131,21 @@ struct SignatureSettings: View {
                     .foregroundStyle(.secondary)
             }
             Toggle("Add the signature to replies and forwards", isOn: $prefs.signatureOnReplies)
+            statusRow
         }
     }
 
-    /// A quiet note on where saving stands.
+    /// A quiet note on where saving stands, always one line so the window doesn't change height as you type.
     private var statusRow: some View {
         HStack {
-            Spacer()
-            if busy {
-                Text("Saving…").font(.caption).foregroundStyle(.secondary)
-            } else if let error {
-                Label(error, systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.red)
-            } else if savedNote {
-                Text("Saved").font(.caption).foregroundStyle(.secondary)
+            if let error, !busy {
+                Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red)
+            } else {
+                Text(busy ? "Saving…" : savedNote ? "Saved" : "Changes save as you type.").foregroundStyle(.secondary)
             }
+            Spacer()
         }
+        .font(.caption)
     }
 
     private var changed: Bool {

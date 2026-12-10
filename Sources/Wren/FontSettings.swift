@@ -11,6 +11,7 @@ struct FontsSettings: View {
     @AppStorage("fixedFontName") private var fixedName = ""
     @AppStorage("fixedFontSize") private var fixedSize = 0.0
     @AppStorage("plainTextFixedWidth") private var plainFixed = false
+    @AppStorage(ReaderTextSize.key) private var textSize = 1.0
     @AppStorage("colorQuotes") private var colorQuotes = true
     @AppStorage("quoteColor1") private var color1 = QuoteColors.defaults[0]
     @AppStorage("quoteColor2") private var color2 = QuoteColors.defaults[1]
@@ -23,6 +24,7 @@ struct FontsSettings: View {
                 FontRow(title: "Message font", name: $messageName, size: $messageSize, sizes: Array(11...18), system: true)
                 FontRow(title: "Fixed-width font", name: $fixedName, size: $fixedSize, sizes: Array(9...18), system: false)
                 Toggle("Use fixed-width font for plain text messages", isOn: $plainFixed)
+                textSizePicker
             }
             Section("Quoted text") {
                 Toggle("Color quoted text", isOn: $colorQuotes)
@@ -40,6 +42,19 @@ struct FontsSettings: View {
         }
         .formStyle(.grouped)
         .fixedSize(horizontal: false, vertical: true)
+    }
+
+    /// How big messages are drawn, as View → Bigger (⌘+) and Smaller (⌘−) set it.
+    private var textSizePicker: some View {
+        Picker("Message text size", selection: Binding(
+            get: { ReaderTextSize.sizes.min { abs($0 - textSize) < abs($1 - textSize) } ?? 1 },
+            set: { textSize = $0 }
+        )) {
+            ForEach(ReaderTextSize.sizes, id: \.self) { size in
+                Text(size == 1 ? "100% (Actual Size)" : "\(Int((size * 100).rounded()))%").tag(size)
+            }
+        }
+        .help("Also View → Bigger (⌘+) and Smaller (⌘−)")
     }
 
     private var colorRows: some View {

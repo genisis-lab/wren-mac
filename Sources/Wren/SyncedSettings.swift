@@ -65,9 +65,9 @@ struct SyncedSwitches: View {
         if store.syncedPreferences != nil {
             Section("Inbox") {
                 Toggle("Split the inbox into Primary, Updates and Promotions", isOn: tabs)
-                note("Receipts, alerts and newsletters wait in their own tabs. Mail from people stays in Primary.")
+                note("Receipts, alerts and newsletters wait in their own tabs.")
                 Toggle("Look up sender pictures", isOn: pictures)
-                note("Wren looks up the Gravatar people set up, and the verified logo companies publish for their mail (what Gmail and Yahoo show). The server asks, not your device. People here always show their own picture.")
+                note("Gravatars and companies’ verified logos. The server looks them up, not your Mac.")
             }
         }
     }

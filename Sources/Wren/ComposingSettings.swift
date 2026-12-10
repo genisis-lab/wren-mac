@@ -29,7 +29,7 @@ struct ComposingSettings: View {
                     )) {
                         ForEach(store.logins) { Text($0.username).tag($0.id) }
                     }
-                    Text("When you’re looking at All Inboxes. In one account’s mailboxes, new messages are from that account.")
+                    Text("In All Inboxes. In one account’s mailboxes, new messages are from that account.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }

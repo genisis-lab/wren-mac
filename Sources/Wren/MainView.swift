@@ -143,6 +143,8 @@ struct Sidebar: View {
                 SidebarStatusLine()
                 adminButton
             }
+            // The list scrolls under it: without a background its last rows showed through the text.
+            .background(.bar)
         }
     }
 

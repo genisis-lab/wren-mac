@@ -2,7 +2,6 @@ import SwiftUI
 import WrenKit
 
 struct ViewingSettings: View {
-    @AppStorage(ReaderTextSize.key) private var textSize = 1.0
     @AppStorage(ListPrefs.showPicturesKey) private var showPictures = ListPrefs.showPicturesDefault
     @AppStorage(ListPrefs.previewLinesKey) private var previewLines = ListPrefs.previewLinesDefault
     @AppStorage(ListPrefs.compactKey) private var compact = ListPrefs.compactDefault
@@ -18,7 +17,6 @@ struct ViewingSettings: View {
             SyncedSwitches()
             listSection
             readingSection
-            messagesSection
         }
         .formStyle(.grouped)
         .fixedSize(horizontal: false, vertical: true)
@@ -44,7 +42,6 @@ struct ViewingSettings: View {
                 Text("Trash").tag("trash")
                 Text("Archive").tag("archive")
             }
-            note("Messages already in the Archive still go to the Trash.")
             Picker("Mark messages as read", selection: $markReadWhen) {
                 Text("When opened").tag("open")
                 Text("After 3 seconds").tag("delay")
@@ -52,23 +49,9 @@ struct ViewingSettings: View {
             }
             Toggle("Show the newest message at the top of a conversation", isOn: $newestFirst)
             Toggle("Use dark backgrounds for all messages", isOn: $darkAll)
-            note("In Dark Mode, designed mail (newsletters, receipts) is shown dark too. Each message still has its own switch.")
-        }
-    }
-
-    private var messagesSection: some View {
-        Section("Messages") {
-            Picker("Message text size", selection: Binding(
-                get: { ReaderTextSize.sizes.min { abs($0 - textSize) < abs($1 - textSize) } ?? 1 },
-                set: { textSize = $0 }
-            )) {
-                ForEach(ReaderTextSize.sizes, id: \.self) { size in
-                    Text(size == 1 ? "100% (Actual Size)" : "\(Int((size * 100).rounded()))%").tag(size)
-                }
-            }
-            note("Also View → Bigger (⌘+) and Smaller (⌘−).")
+            note("In Dark Mode, newsletters and receipts are shown dark too.")
             RemoteContentToggle()
-            note("Remote images and fonts can tell a sender when you opened their message and roughly where you are. When this is off, each message has a button to load them. Pictures that only track you are never loaded.")
+            note("Remote images can tell a sender you opened their message. Pictures that only track you are never loaded.")
         }
     }
 

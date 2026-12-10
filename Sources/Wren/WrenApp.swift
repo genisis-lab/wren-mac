@@ -46,7 +46,8 @@ struct WrenApp: App {
             ComposeView(value: $draft)
                 .environment(store)
         }
-        .defaultSize(width: 640, height: 560)
+        // Wide enough for every toolbar button, Send included (at 640 Send went into the toolbar's » menu).
+        .defaultSize(width: 760, height: 600)
         // mailto: links go to the app delegate, which fills in the message; never a blank window from here.
         .handlesExternalEvents(matching: [])
 

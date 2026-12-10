@@ -37,8 +37,8 @@ struct ReaderPane: View {
     }
 
     /// The reader's toolbar, grouped as in Mail (reply, file, move, mark, snooze), and customizable from View →
-    /// Customize Toolbar… or the toolbar's own menu. Each group sits in a ControlGroup, which macOS draws as one
-    /// capsule and folds into a menu when the window is narrow.
+    /// Customize Toolbar… or the toolbar's own menu. Each group is one toolbar item (one capsule on macOS 26), which
+    /// moves to the toolbar's » menu as a whole when the window is narrow.
     @ToolbarContentBuilder
     private var actions: some CustomizableToolbarContent {
         ToolbarItem(id: "respond") { RespondGroup(compose: compose) }
@@ -59,21 +59,37 @@ struct ReaderPane: View {
     }
 }
 
+/// Buttons that make one toolbar group. Not a ControlGroup: when the toolbar is short of room, macOS 26 folds a
+/// ControlGroup into a menu it draws as an empty capsule.
+private struct ToolbarCluster<Content: View>: View {
+    let title: String
+    let content: Content
+
+    init(_ title: String, @ViewBuilder content: () -> Content) {
+        self.title = title
+        self.content = content()
+    }
+
+    var body: some View {
+        HStack(spacing: 0) { content }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(title)
+    }
+}
+
 /// Reply, Reply All and Forward.
 private struct RespondGroup: View {
     let compose: (Draft?) -> Void
     @Environment(MailStore.self) private var store
 
     var body: some View {
-        ControlGroup {
+        ToolbarCluster("Reply") {
             Button { compose(store.replyDraft(all: false)) } label: { Label("Reply", systemImage: "arrowshape.turn.up.left") }
                 .help("Reply")
             Button { compose(store.replyDraft(all: true)) } label: { Label("Reply All", systemImage: "arrowshape.turn.up.left.2") }
                 .help("Reply All")
             Button { compose(store.forwardDraft()) } label: { Label("Forward", systemImage: "arrowshape.turn.up.right") }
                 .help("Forward")
-        } label: {
-            Label("Reply", systemImage: "arrowshape.turn.up.left")
         }
         .disabled(!store.canReply)
     }
@@ -87,7 +103,7 @@ private struct FileGroup: View {
     var body: some View {
         let role = store.currentRole ?? ""
         let none = store.selectedThreads.isEmpty
-        ControlGroup {
+        ToolbarCluster("Archive, Trash and Junk") {
             if store.canMoveToInbox {
                 Button { act { await $0.moveToInbox($1) } } label: { Label("Move to Inbox", systemImage: "tray.and.arrow.down") }
                     .help("Move to Inbox")
@@ -105,8 +121,6 @@ private struct FileGroup: View {
             }
             .help(role == "junk" ? "Not Junk" : "Move to Junk")
             .disabled(none || ["drafts", "sent", "scheduled"].contains(role))
-        } label: {
-            Label("Archive", systemImage: "archivebox")
         }
     }
 }
@@ -119,15 +133,13 @@ private struct MarkGroup: View {
     var body: some View {
         let starred = store.selectionIsStarred
         let important = store.selectionIsImportant
-        ControlGroup {
+        ToolbarCluster("Star and Important") {
             Button { act { await $0.toggleStar($1) } } label: { Label(starred ? "Remove Star" : "Add Star", systemImage: starred ? "star.slash" : "star") }
                 .help(starred ? "Remove Star" : "Add Star")
             Button { act { await $0.toggleImportant($1) } } label: {
                 Label(important ? "Mark as Not Important" : "Mark as Important", systemImage: important ? "flag.slash" : "flag")
             }
             .help(important ? "Mark as Not Important" : "Mark as Important")
-        } label: {
-            Label("Star", systemImage: "star")
         }
         .disabled(store.selectedThreads.isEmpty)
     }

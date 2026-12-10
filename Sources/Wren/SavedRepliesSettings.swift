@@ -67,7 +67,7 @@ struct SavedRepliesSection: View {
     private func list(_ login: Login?) -> some View {
         if let replies = login?.savedReplies {
             if replies.isEmpty {
-                Text("No saved replies yet").foregroundStyle(.secondary).frame(maxWidth: .infinity, minHeight: 140)
+                Text("No saved replies yet").foregroundStyle(.secondary).frame(maxWidth: .infinity, minHeight: 44)
             } else {
                 ScrollView {
                     VStack(spacing: 0) {
@@ -77,7 +77,8 @@ struct SavedRepliesSection: View {
                         }
                     }
                 }
-                .frame(height: 140)
+                // As tall as the replies, up to three rows; more scroll.
+                .frame(height: min(CGFloat(replies.count) * 44, 132))
             }
         } else {
             ProgressView().frame(maxWidth: .infinity, minHeight: 140)
