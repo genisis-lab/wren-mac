@@ -219,6 +219,26 @@ public struct Draft: Codable, Hashable, Sendable, Identifiable {
         return d
     }
 
+    /// Forwarding a message as an attachment: an empty message (your signature only); the app adds the original as
+    /// a .eml (message/rfc822), uploaded, since Wren attaches only uploaded files.
+    public static func forwardAttached(_ email: Email, account: String, identities: [Identity], signature: Bool = true, defaultFrom: String? = nil) -> Draft {
+        let identity = Identity.best(for: email, among: identities, defaultFrom: defaultFrom)
+        var d = Draft(accountId: account, identityId: identity?.id)
+        d.subject = prefixed("Fwd:", email.subject)
+        let sigIdentity = signature ? identity : nil
+        d.body = signatureBlock(sigIdentity)
+        let signatureMarkup = signatureHTML(sigIdentity)
+        d.html = signatureMarkup.isEmpty ? nil : signatureMarkup
+        return d
+    }
+
+    /// The attached message's file name: its subject, made safe for a file name.
+    public static func attachedMessageName(_ email: Email) -> String {
+        var name = (email.subject ?? "").replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-").trimmingCharacters(in: .whitespacesAndNewlines)
+        if name.isEmpty { name = "Message" }
+        return name + ".eml"
+    }
+
     /// Opening a saved draft to keep writing it.
     public static func editing(_ email: Email, account: String, identities: [Identity]) -> Draft {
         var d = Draft(accountId: account, identityId: Identity.best(for: email, among: identities)?.id)

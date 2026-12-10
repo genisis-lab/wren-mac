@@ -1779,6 +1779,26 @@ final class MailStore {
         return encrypted(email) { email in draft(in: place ?? threadPlace) { .forward(email, account: $0, identities: $1, signature: signature, defaultFrom: defaultFrom(place ?? threadPlace)) } }
     }
 
+    /// A forward carrying the message as an attached .eml, for the message the menu names. Wren attaches only
+    /// uploaded files, so the message is downloaded as it came and uploaded again as the draft's attachment.
+    func forwardAttachedDraft(of email: Email? = nil, in place: MailboxRef? = nil) async -> Draft? {
+        guard let email = email ?? replyTarget, let blobId = email.blobId else { return nil }
+        let at = place ?? threadPlace
+        let signature = signsReplies(at)
+        let from = defaultFrom(at)
+        guard var draft = draft(in: at, { account, identities in
+            Draft.forwardAttached(email, account: account, identities: identities, signature: signature, defaultFrom: from)
+        }) else { return nil }
+        do {
+            let raw = try await download(BodyPart(blobId: blobId, size: 0, name: "message.eml", type: "message/rfc822"), in: at)
+            draft.files = [try await upload(raw, name: Draft.attachedMessageName(email), type: "message/rfc822", for: draft)]
+            return draft
+        } catch {
+            alert = error.localizedDescription
+            return nil
+        }
+    }
+
     /// Answering encrypted mail: quoted as it was decrypted (when it was), and encrypted again by default.
     /// shortcut: files inside an encrypted message aren't forwarded; upload them along if people ask.
     private func encrypted(_ email: Email, _ make: (Email) -> Draft?) -> Draft? {

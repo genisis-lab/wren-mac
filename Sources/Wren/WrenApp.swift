@@ -181,6 +181,8 @@ struct MailCommands: Commands {
                 .keyboardShortcut("o")
                 .disabled(selection.count != 1)
             Divider()
+            AttachmentCommands()
+            Divider()
             Button("Import Mail…") { store.beginImport() }
                 .disabled(!signedIn)
             Button("Export All Mail…") { store.beginExportAll() }
@@ -245,6 +247,17 @@ struct MailCommands: Commands {
             Button("Forward") { if let d = store.forwardDraft() { openWindow(id: "compose", value: d) } }
                 .keyboardShortcut("f", modifiers: [.command, .shift])
                 .disabled(!store.canReply)
+            Button("Forward as Attachment") {
+                Task { if let d = await store.forwardAttachedDraft() { openWindow(id: "compose", value: d) } }
+            }
+                .disabled(!store.canReply || store.replyTarget?.blobId == nil)
+            Button("Add Sender to Contacts") {
+                if let email = store.replyTarget {
+                    // Added (or already there): the Contacts window shows them; otherwise what went wrong.
+                    Task { if await store.reportAddingSender(of: email) { openWindow(id: "contacts") } }
+                }
+            }
+            .disabled(!store.canReply || !(store.replyTarget.map { store.canAddSender(of: $0) } ?? false))
             Button("Raw Source") { if let key = store.sourceKey() { openWindow(id: "source", value: key) } }
                 .keyboardShortcut("u", modifiers: [.command, .option])
                 .disabled(!store.canReply || store.replyTarget?.blobId == nil)

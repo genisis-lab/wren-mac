@@ -207,9 +207,16 @@ struct MoveMenuItems: View {
 /// The conversation open in the reader.
 struct ConversationView: View {
     @Environment(MailStore.self) private var store
+    @State private var previewer = AttachmentPreviewer()
+
+    /// The files of the newest message that has any, for File → Save Attachments… and Quick Look Attachments.
+    private var newestFiles: [BodyPart] {
+        store.thread.last { !$0.files.isEmpty }?.files ?? []
+    }
 
     var body: some View {
         ConversationMessages(thread: store.thread, keepOpen: store.unreadWhenOpened)
+            .modifier(AttachmentTools(files: newestFiles, place: nil, previewer: previewer, store: store, publishes: true))
     }
 }
 
@@ -227,15 +234,15 @@ struct MessageView: View {
     @State private var showSafetyDetails = false
     @State private var senderChoice: SenderChoice?
     @State private var senderNote: String?
+    @State private var hovering = false
+    @State private var previewer = AttachmentPreviewer()
+    @Environment(\.find) private var finding
 
     private var sender: EmailAddress? { email.from?.first }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .top, spacing: 8) {
-                header
-                if expanded { messageMenu }
-            }
+            headerRow
 
             if expanded {
                 safetyBlock
@@ -263,6 +270,41 @@ struct MessageView: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text(store.isInTrash(email, in: windowPlace) ? "You can’t undo this." : "The rest of the conversation stays where it is.")
+        }
+    }
+
+    /// The header with its message menu, and the bar that shows on hover.
+    private var headerRow: some View {
+        HStack(alignment: .top, spacing: 8) {
+            header
+            if expanded { messageMenu }
+        }
+        .onHover { hovering = $0 }
+        .overlay(alignment: .topTrailing) { hoverBar }
+        .modifier(AttachmentTools(files: email.files, place: windowPlace, previewer: previewer, store: store))
+    }
+
+    /// Trash, Reply, Reply All and Forward for this message, over its header while the pointer is there.
+    private var hoverBar: some View {
+        let shown = hovering && expanded && !email.isDraft && finding == nil
+        return HoverActions(
+            // The header has its own paperclip menu, so the bar leaves it out.
+            email: email, place: windowPlace, attachments: [], previewer: previewer,
+            trash: { confirmingDelete = true }
+        )
+        .padding(.trailing, 32)
+        .opacity(shown ? 1 : 0)
+        .allowsHitTesting(shown)
+        .animation(.easeInOut(duration: 0.15), value: shown)
+    }
+
+    /// Where the message is, when the list mixes mailboxes.
+    @ViewBuilder
+    private var folderLine: some View {
+        if let label = store.folderLabel(of: email, in: windowPlace) {
+            Label(label, systemImage: "folder")
+                .font(.caption)
+                .foregroundStyle(.secondary)
         }
     }
 
@@ -316,10 +358,14 @@ struct MessageView: View {
                         Text("Draft").font(.caption.weight(.medium)).foregroundStyle(.red)
                     }
                     Spacer()
+                    if expanded && !email.files.isEmpty {
+                        AttachmentsMenu(files: email.files, place: windowPlace, previewer: previewer)
+                    }
                     Text(email.receivedAt?.formatted(date: .abbreviated, time: .shortened) ?? "")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                 }
+                folderLine
                 if expanded {
                     // The address itself, not just the name, so a lookalike sender is easy to spot.
                     if let address = sender?.email, address != sender?.displayName {
@@ -363,6 +409,12 @@ struct MessageView: View {
             Button("Reply") { if let d = store.replyDraft(to: email, all: false, in: windowPlace) { openWindow(id: "compose", value: d) } }
             Button("Reply All") { if let d = store.replyDraft(to: email, all: true, in: windowPlace) { openWindow(id: "compose", value: d) } }
             Button("Forward") { if let d = store.forwardDraft(of: email, in: windowPlace) { openWindow(id: "compose", value: d) } }
+            Button("Forward as Attachment") {
+                Task { if let d = await store.forwardAttachedDraft(of: email, in: windowPlace) { openWindow(id: "compose", value: d) } }
+            }
+                .disabled(email.blobId == nil)
+            Button("Add Sender to Contacts") { addSender() }
+                .disabled(!store.canAddSender(of: email, in: windowPlace))
             Divider()
             Button(email.isFlagged ? "Remove Star" : "Add Star") { Task { await store.toggleStar(of: email, in: windowPlace) } }
             Button("Mark Unread from Here") { Task { await store.markUnread(email, in: windowPlace) } }
@@ -386,6 +438,10 @@ struct MessageView: View {
         .menuIndicator(.hidden)
         .fixedSize()
         .accessibilityLabel("Message actions")
+    }
+
+    private func addSender() {
+        Task { senderNote = await store.addSenderToContacts(of: email, in: windowPlace).note }
     }
 
     /// The question before one message is deleted: in the Trash for good, elsewhere into the Trash.
