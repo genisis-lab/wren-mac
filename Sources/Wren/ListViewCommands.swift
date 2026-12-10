@@ -45,9 +45,9 @@ struct ListViewCommands: Commands {
         }
     }
 
-    /// "Newest First" for dates; the other sorts say it as they read (A on top, or the biggest).
-    private var newestLabel: String { "Newest First" }
-    private var oldestLabel: String { "Oldest First" }
+    /// "Newest First" for dates, "A to Z" for names and subjects, "Largest First" for sizes.
+    private var newestLabel: String { sort.orderTitles.usual }
+    private var oldestLabel: String { sort.orderTitles.other }
 
     private var sortBinding: Binding<ListSort> {
         Binding(get: { sort }, set: { chosen in

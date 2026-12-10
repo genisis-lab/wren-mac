@@ -750,11 +750,11 @@ final class MailStore {
         func date(_ c: Conversation) -> Date { c.email.receivedAt ?? .distantPast }
         switch sort {
         case .from where name(a) != name(b):
-            return newestFirst ? name(a) > name(b) : name(a) < name(b)
+            return newestFirst ? name(a) < name(b) : name(a) > name(b)
         case .subject where (a.email.subject ?? "").lowercased() != (b.email.subject ?? "").lowercased():
             let x = (a.email.subject ?? "").lowercased()
             let y = (b.email.subject ?? "").lowercased()
-            return newestFirst ? x > y : x < y
+            return newestFirst ? x < y : x > y
         case .date, .size:
             if date(a) != date(b) { return newestFirst ? date(a) > date(b) : date(a) < date(b) }
             return false

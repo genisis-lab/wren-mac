@@ -57,10 +57,23 @@ enum ListSort: String, CaseIterable, Identifiable {
         }
     }
 
-    /// The Email/query sort. "Newest first" is descending for each (A before Z when it isn't); the newest of equal
-    /// ones come first either way.
+    /// Whether the usual order (the saved "newest first") is A to Z: names and subjects read from A; dates and
+    /// sizes start from the newest and biggest.
+    var usualIsAscending: Bool { self == .from || self == .subject }
+
+    /// The menu's words for the usual order and the other one.
+    var orderTitles: (usual: String, other: String) {
+        switch self {
+        case .date: ("Newest First", "Oldest First")
+        case .from, .subject: ("A to Z", "Z to A")
+        case .size: ("Largest First", "Smallest First")
+        }
+    }
+
+    /// The Email/query sort, in the usual order or the other one; the newest of equal ones come first either way.
     func comparators(newestFirst: Bool) -> JSON {
-        var list: [JSON] = [["property": .string(property), "isAscending": .bool(!newestFirst)]]
+        let ascending = usualIsAscending ? newestFirst : !newestFirst
+        var list: [JSON] = [["property": .string(property), "isAscending": .bool(ascending)]]
         if self != .date { list.append(["property": "receivedAt", "isAscending": false]) }
         return .array(list)
     }
