@@ -79,37 +79,56 @@ struct Sidebar: View {
     @Environment(MailStore.self) private var store
     @Environment(\.openWindow) private var openWindow
 
-    var body: some View {
-        @Bindable var store = store
-        let several = store.logins.count > 1
-        List(selection: $store.selectedMailbox) {
-            if several, let all = store.mailbox(.allInboxes) {
-                MailboxRow(mailbox: all).tag(MailboxRef.allInboxes)
-                    .contextMenu { MailboxActions(ref: .allInboxes) }
+    private let state = SidebarState.shared
+    /// The last selection came from a Favorites row (see SidebarItem).
+    @State private var fromFavorites = false
+
+    /// The list selects SidebarItems; this maps them to and from the store's MailboxRef.
+    private var selection: Binding<SidebarItem?> {
+        Binding(
+            get: {
+                guard let ref = store.selectedMailbox else { return nil }
+                let favorite = state.isFavorite(ref, store) && (ref == .allInboxes || fromFavorites)
+                return SidebarItem(ref: ref, favorite: favorite)
+            },
+            set: { item in
+                fromFavorites = item?.favorite ?? false
+                store.selectedMailbox = item?.ref
             }
+        )
+    }
+
+    var body: some View {
+        let several = store.logins.count > 1
+        List(selection: selection) {
+            favoritesSection
             ForEach(store.logins) { login in
                 ForEach(login.accounts) { account in
                     let boxes = login.mailboxes[account.id] ?? []
                     // Your own mail is "Mailboxes" with one sign-in, and the address with several; shared mailboxes go by their name.
                     let title = account.isPersonal ? (several ? login.username : "Mailboxes") : account.name
-                    Section(title) {
+                    Section(isExpanded: state.binding("account \(login.id) \(account.id)")) {
                         // The folders with the web's views among them (Starred, Important, All Mail, Scheduled).
                         ForEach(store.sidebar(login, account: account)) { box in
                             let ref = MailboxRef(login: login.id, account: account.id, mailbox: box.id)
-                            MailboxRow(mailbox: box).tag(ref)
+                            MailboxRow(mailbox: box).tag(SidebarItem(ref: ref, favorite: false))
                                 .contextMenu { MailboxActions(ref: ref) }
                                 .modifier(DropConversations(ref: ref))
                         }
+                    } header: {
+                        Text(title)
                     }
                     let labels = boxes.filter { $0.role == nil }
                     if !labels.isEmpty {
-                        Section(account.isPersonal && !several ? "Labels" : "\(title) Labels") {
+                        Section(isExpanded: state.binding("labels \(login.id) \(account.id)")) {
                             ForEach(labels) { box in
                                 let ref = MailboxRef(login: login.id, account: account.id, mailbox: box.id)
-                                MailboxRow(mailbox: box).tag(ref)
+                                MailboxRow(mailbox: box).tag(SidebarItem(ref: ref, favorite: false))
                                     .contextMenu { MailboxActions(ref: ref) }
                                     .modifier(DropConversations(ref: ref))
                             }
+                        } header: {
+                            Text(account.isPersonal && !several ? "Labels" : "\(title) Labels")
                         }
                     }
                 }
@@ -121,7 +140,27 @@ struct Sidebar: View {
             VStack(spacing: 0) {
                 if let pending = store.pendingSend { UndoSendBar(pending: pending) }
                 notesView
+                SidebarStatusLine()
                 adminButton
+            }
+        }
+    }
+
+    /// Favorites at the top: mailboxes picked for quick reach. Each row selects the same MailboxRef as the mailbox's own row.
+    @ViewBuilder
+    private var favoritesSection: some View {
+        let favorites = state.favorites(store)
+        if !favorites.isEmpty {
+            Section(isExpanded: state.binding("favorites")) {
+                ForEach(favorites, id: \.self) { ref in
+                    if let box = store.mailbox(ref) {
+                        MailboxRow(mailbox: box).tag(SidebarItem(ref: ref, favorite: true))
+                            .contextMenu { MailboxActions(ref: ref) }
+                            .modifier(DropConversations(ref: ref))
+                    }
+                }
+            } header: {
+                Text("Favorites")
             }
         }
     }
@@ -311,6 +350,12 @@ struct MailboxActions: View {
 
     var body: some View {
         let box = store.mailbox(ref)
+        if SidebarState.shared.isFavorite(ref, store) {
+            Button("Remove from Favorites") { SidebarState.shared.remove(ref, store) }
+        } else {
+            Button("Add to Favorites") { SidebarState.shared.add(ref, store) }
+        }
+        Divider()
         Button("Mark All as Read") { Task { await store.markAllRead(in: ref) } }
             .disabled((box?.unreadEmails ?? 0) == 0)
         if ref != .allInboxes, let role = box?.role, role == "trash" || role == "junk" {

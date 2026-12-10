@@ -26,7 +26,7 @@ struct QueuedSend: Codable, Equatable, Identifiable {
 final class Outbox {
     private(set) var waiting: [QueuedSend] = Outbox.load()
     /// Sign-ins whose messages are being sent now: one go at a time.
-    @ObservationIgnored var sending: Set<String> = []
+    var sending: Set<String> = []
     /// The next try, after one that found Wren out of reach.
     @ObservationIgnored var retry: Task<Void, Never>?
 

@@ -233,7 +233,12 @@ final class MailStore {
     @ObservationIgnored private var reloadsDone = 0
     /// Watches for the network coming back, to reconnect at once rather than when the old connection times out.
     @ObservationIgnored private let network = NWPathMonitor()
-    @ObservationIgnored private var online: Bool?
+    /// Whether the network is reachable (nil until the monitor first reports); the sidebar's status line shows it.
+    private(set) var online: Bool?
+    /// A reload of the mailboxes is running, for the sidebar's status line.
+    private(set) var refreshing = false
+    /// When the mailboxes were last loaded without a problem.
+    private(set) var lastUpdated: Date?
     @ObservationIgnored private var lastReconnect = Date.distantPast
 
     init() {
@@ -545,8 +550,10 @@ final class MailStore {
                 }
                 reloadsDone = upTo
                 reloading = nil
+                refreshing = false
             }
             reloading = task
+            refreshing = true
             await task.value
         }
     }
@@ -566,6 +573,7 @@ final class MailStore {
                 guard self.login(login.id) === login else { continue }
                 login.cache.state = .init(accounts: login.accounts, mailboxes: login.mailboxes, identities: login.identities)
                 login.problem = nil
+                lastUpdated = .now
             } catch {
                 login.problem = error.localizedDescription
             }

@@ -80,8 +80,10 @@ struct SavedSearchesSection: View {
     @ViewBuilder
     private var content: some View {
         if model.available(store) && !model.searches.isEmpty {
-            Section("Saved Searches") {
+            Section(isExpanded: SidebarState.shared.binding("savedSearches")) {
                 ForEach(model.searches) { search in SavedSearchRow(search: search) }
+            } header: {
+                Text("Saved Searches")
             }
         }
     }
