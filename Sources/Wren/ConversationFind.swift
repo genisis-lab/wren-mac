@@ -16,6 +16,10 @@ struct ConversationMessages: View {
     /// Which match is current, across the whole conversation.
     @State private var current = 0
     @FocusState private var findFocused: Bool
+    @AppStorage("conversationNewestFirst") private var newestFirst = false
+
+    /// The messages in the order shown: oldest first, or newest first when Settings says so.
+    private var shown: [Email] { newestFirst ? Array(thread.reversed()) : thread }
 
     private var searching: String { finding ? query.trimmingCharacters(in: .whitespaces) : "" }
     private var total: Int { thread.reduce(0) { $0 + (counts[$1.id] ?? 0) } }
@@ -45,7 +49,7 @@ struct ConversationMessages: View {
                             .padding(.bottom, 4)
                         ParcelCardRow(threadId: first.threadId)
                     }
-                    ForEach(thread) { email in
+                    ForEach(shown) { email in
                         // An invitation still waiting for an answer stays open, however old; while finding, all do.
                         let waiting = email.invite.map { $0.canReply == true && !$0.isCancelled && $0.answer == nil } ?? false
                         let expanded = !searching.isEmpty || email.id == thread.last?.id || opened.contains(email.id) || keepOpen.contains(email.id) || waiting
@@ -60,7 +64,7 @@ struct ConversationMessages: View {
                                 if located { scroll(proxy) }
                             }
                         ))
-                        if email.id != thread.last?.id { Divider().padding(.leading, 66) }
+                        if email.id != shown.last?.id { Divider().padding(.leading, 66) }
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
