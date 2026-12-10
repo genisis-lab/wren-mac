@@ -373,10 +373,13 @@ private struct RowNames: View {
     let look: RowLook
     let quiet: Bool
     var boldUnread = true
+    @AppStorage("listFontName") private var fontName = ""
+    @AppStorage("listFontSize") private var fontSize = 0.0
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
             names
+                .font(AppFonts.list(.name))
                 .foregroundStyle(quiet ? HierarchicalShapeStyle.secondary : .primary)
                 .lineLimit(1)
             if look.summary.count > 1 {
@@ -406,10 +409,12 @@ private struct RowNames: View {
 private struct RowPreview: View {
     let text: AttributedString
     let lines: Int
+    @AppStorage("listFontName") private var fontName = ""
+    @AppStorage("listFontSize") private var fontSize = 0.0
 
     var body: some View {
         Text(text)
-            .font(.subheadline)
+            .font(AppFonts.list(.detail))
             .foregroundStyle(.secondary)
             .lineLimit(lines)
     }
@@ -477,13 +482,15 @@ private struct RowSubject: View {
     let boldUnread: Bool
     let subject: AttributedString
     let email: Email
+    @AppStorage("listFontName") private var fontName = ""
+    @AppStorage("listFontSize") private var fontSize = 0.0
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 4) {
             if look.inboxChip { Chip(text: "Inbox") }
             ForEach(look.labels) { Chip(text: $0.name, tint: $0.color.map(Color.init(labelHex:))) }
             Text(subject)
-                .font(.subheadline.weight(look.summary.unread && boldUnread ? .semibold : .regular))
+                .font(AppFonts.list(.detail, weight: look.summary.unread && boldUnread ? .semibold : .regular))
                 .foregroundStyle(quiet ? HierarchicalShapeStyle.secondary : .primary)
                 .lineLimit(1)
             RowExtras(email: email)
@@ -516,12 +523,14 @@ private struct RowMarkers: View {
 private struct RowDate: View {
     let date: Date?
     let wakes: Date?
+    @AppStorage("listFontName") private var fontName = ""
+    @AppStorage("listFontSize") private var fontSize = 0.0
 
     var body: some View {
         if let wakes {
-            Text(snoozedText(wakes)).font(.subheadline).foregroundStyle(.orange)
+            Text(snoozedText(wakes)).font(AppFonts.list(.detail)).foregroundStyle(.orange)
         } else {
-            Text(ListDate.short(date)).font(.subheadline).foregroundStyle(.secondary)
+            Text(ListDate.short(date)).font(AppFonts.list(.detail)).foregroundStyle(.secondary)
         }
     }
 }

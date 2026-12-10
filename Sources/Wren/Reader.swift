@@ -637,6 +637,8 @@ private struct HTMLMessageBody: View {
     @AppStorage(ReaderTextSize.key) private var textSize = 1.0
     @AppStorage("darkAllMessages") private var darkAll = false
     @State private var height: CGFloat = 80
+    /// The Fonts & Colors settings as the page last used them.
+    @State private var fontSignature = WebFonts.signature
     /// Where Find's current match is, from the top of the message.
     @State private var matchY: CGFloat = 0
     @State private var showQuotes = false
@@ -659,6 +661,10 @@ private struct HTMLMessageBody: View {
                 }
             }
         }
+        .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
+            let now = WebFonts.signature
+            if now != fontSignature { fontSignature = now }
+        }
         .alert("Check this link", isPresented: Binding(get: { suspect != nil }, set: { if !$0 { suspect = nil } }), presenting: suspect) { link in
             Button("Cancel", role: .cancel) {}
             Button("Open Link") { open(link.url) }
@@ -676,7 +682,7 @@ private struct HTMLMessageBody: View {
                 if let y { matchY = y }
                 find?.report(count, y != nil)
             },
-            look: look, showQuotes: showQuotes,
+            look: look, showQuotes: showQuotes, styleSignature: fontSignature,
             checkLink: { shows, url in suspect = SuspectLink(shows: shows, url: url) }
         )
         .frame(height: height)
@@ -703,14 +709,17 @@ private struct PlainMessageBody: View {
     @Environment(\.find) private var find
     @AppStorage(ReaderTextSize.key) private var textSize = 1.0
     @State private var showQuotes = false
+    /// The Fonts & Colors settings as last drawn, so a change draws the message again.
+    @State private var fontSignature = AppFonts.plainSignature
 
     var body: some View {
+        let _ = fontSignature
         let trimmed = Quotes.trimmed(email.text)
         // Find looks through all of it, so the quotes show while it does.
         let text = (showQuotes || find != nil) ? email.text : (trimmed ?? email.text)
         VStack(alignment: .leading, spacing: 8) {
             Text(linked(text, marking: find))
-                .font(.system(size: NSFont.systemFontSize * textSize))
+                .font(AppFonts.plainMessage(scale: textSize))
                 .textSelection(.enabled)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .environment(\.openURL, OpenURLAction { url in
@@ -722,6 +731,10 @@ private struct PlainMessageBody: View {
                     find.report(FindRequest.ranges(of: find.query, in: email.text).count, find.current != nil)
                 }
             if trimmed != nil { TrimmedToggle(shown: $showQuotes) }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
+            let now = AppFonts.plainSignature
+            if now != fontSignature { fontSignature = now }
         }
         // Find scrolls here: the top of the message holding the current match.
         .overlay(alignment: .topLeading) {
@@ -737,6 +750,7 @@ private struct PlainMessageBody: View {
 
     private func linked(_ text: String, marking find: FindRequest?) -> AttributedString {
         var s = AttributedString(text)
+        QuoteColors.color(&s, from: text)
         if let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) {
             for match in detector.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
                 if let url = match.url, let range = Range(match.range, in: s) { s[range].link = url }
