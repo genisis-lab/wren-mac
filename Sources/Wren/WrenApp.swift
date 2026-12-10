@@ -247,10 +247,15 @@ struct MailCommands: Commands {
             Button("Forward") { if let d = store.forwardDraft() { openWindow(id: "compose", value: d) } }
                 .keyboardShortcut("f", modifiers: [.command, .shift])
                 .disabled(!store.canReply)
-            Button("Forward as Attachment") { if let d = store.forwardAttachedDraft() { openWindow(id: "compose", value: d) } }
+            Button("Forward as Attachment") {
+                Task { if let d = await store.forwardAttachedDraft() { openWindow(id: "compose", value: d) } }
+            }
                 .disabled(!store.canReply || store.replyTarget?.blobId == nil)
             Button("Add Sender to Contacts") {
-                if let email = store.replyTarget { store.reportAddingSender(of: email) }
+                if let email = store.replyTarget {
+                    // Added (or already there): the Contacts window shows them; otherwise what went wrong.
+                    Task { if await store.reportAddingSender(of: email) { openWindow(id: "contacts") } }
+                }
             }
             .disabled(!store.canReply || !(store.replyTarget.map { store.canAddSender(of: $0) } ?? false))
             Button("Raw Source") { if let key = store.sourceKey() { openWindow(id: "source", value: key) } }

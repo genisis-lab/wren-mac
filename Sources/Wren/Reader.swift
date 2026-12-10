@@ -288,7 +288,8 @@ struct MessageView: View {
     private var hoverBar: some View {
         let shown = hovering && expanded && !email.isDraft && finding == nil
         return HoverActions(
-            email: email, place: windowPlace, attachments: email.files, previewer: previewer,
+            // The header has its own paperclip menu, so the bar leaves it out.
+            email: email, place: windowPlace, attachments: [], previewer: previewer,
             trash: { confirmingDelete = true }
         )
         .padding(.trailing, 32)
@@ -408,7 +409,9 @@ struct MessageView: View {
             Button("Reply") { if let d = store.replyDraft(to: email, all: false, in: windowPlace) { openWindow(id: "compose", value: d) } }
             Button("Reply All") { if let d = store.replyDraft(to: email, all: true, in: windowPlace) { openWindow(id: "compose", value: d) } }
             Button("Forward") { if let d = store.forwardDraft(of: email, in: windowPlace) { openWindow(id: "compose", value: d) } }
-            Button("Forward as Attachment") { if let d = store.forwardAttachedDraft(of: email, in: windowPlace) { openWindow(id: "compose", value: d) } }
+            Button("Forward as Attachment") {
+                Task { if let d = await store.forwardAttachedDraft(of: email, in: windowPlace) { openWindow(id: "compose", value: d) } }
+            }
                 .disabled(email.blobId == nil)
             Button("Add Sender to Contacts") { addSender() }
                 .disabled(!store.canAddSender(of: email, in: windowPlace))
@@ -438,7 +441,7 @@ struct MessageView: View {
     }
 
     private func addSender() {
-        Task { senderNote = await store.addSenderToContacts(of: email, in: windowPlace) }
+        Task { senderNote = await store.addSenderToContacts(of: email, in: windowPlace).note }
     }
 
     /// The question before one message is deleted: in the Trash for good, elsewhere into the Trash.

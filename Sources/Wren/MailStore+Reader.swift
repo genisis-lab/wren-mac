@@ -35,27 +35,29 @@ extension MailStore {
         return contactsAccount(in: place) != nil
     }
 
-    /// Save the message's sender as a contact, and say what came of it.
-    func addSenderToContacts(of email: Email, in place: MailboxRef? = nil) async -> String {
+    /// Save the message's sender as a contact, and say what came of it (`saved` is false when it failed).
+    func addSenderToContacts(of email: Email, in place: MailboxRef? = nil) async -> (saved: Bool, note: String) {
         guard let sender = email.from?.first, !sender.email.isEmpty, let target = contactsAccount(in: place) else {
-            return "This account has no contacts."
+            return (false, "This account has no contacts.")
         }
         do {
             let saved = try await target.login.client.savedContacts(account: target.account)
             if saved.contains(where: { $0.email.caseInsensitiveCompare(sender.email) == .orderedSame }) {
-                return "\(sender.displayName) is already in your contacts."
+                return (true, "\(sender.displayName) is already in your contacts.")
             }
             let name = sender.name ?? ""
             _ = try await target.login.client.createContact(ContactEntry(name: name, email: sender.email), account: target.account)
-            return "\(sender.displayName) was added to your contacts."
+            return (true, "\(sender.displayName) was added to your contacts.")
         } catch {
-            return error.localizedDescription
+            return (false, error.localizedDescription)
         }
     }
 
-    /// For the Message menu: save the sender and tell the result in an alert.
-    func reportAddingSender(of email: Email) {
-        Task { alert = await addSenderToContacts(of: email) }
+    /// For the Message menu: save the sender; what went wrong goes in the alert. True when they're in Contacts.
+    func reportAddingSender(of email: Email) async -> Bool {
+        let result = await addSenderToContacts(of: email)
+        if !result.saved { alert = result.note }
+        return result.saved
     }
 
     /// Ask for a folder, then save every file into it (numbered when a name is taken), as the tiles do one by one.

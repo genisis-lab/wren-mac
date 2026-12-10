@@ -1775,13 +1775,23 @@ final class MailStore {
         return encrypted(email) { email in draft(in: place ?? threadPlace) { .forward(email, account: $0, identities: $1, signature: signature, defaultFrom: defaultFrom(place ?? threadPlace)) } }
     }
 
-    /// A forward carrying the message as an attached .eml, for the message the menu or the hover bar names.
-    func forwardAttachedDraft(of email: Email? = nil, in place: MailboxRef? = nil) -> Draft? {
-        guard let email = email ?? replyTarget, email.blobId != nil else { return nil }
-        let signature = signsReplies(place ?? threadPlace)
-        let from = defaultFrom(place ?? threadPlace)
-        return draft(in: place ?? threadPlace) { account, identities in
-            Draft.forwardAttached(email, account: account, identities: identities, signature: signature, defaultFrom: from) ?? Draft(accountId: account)
+    /// A forward carrying the message as an attached .eml, for the message the menu names. Wren attaches only
+    /// uploaded files, so the message is downloaded as it came and uploaded again as the draft's attachment.
+    func forwardAttachedDraft(of email: Email? = nil, in place: MailboxRef? = nil) async -> Draft? {
+        guard let email = email ?? replyTarget, let blobId = email.blobId else { return nil }
+        let at = place ?? threadPlace
+        let signature = signsReplies(at)
+        let from = defaultFrom(at)
+        guard var draft = draft(in: at, { account, identities in
+            Draft.forwardAttached(email, account: account, identities: identities, signature: signature, defaultFrom: from)
+        }) else { return nil }
+        do {
+            let raw = try await download(BodyPart(blobId: blobId, size: 0, name: "message.eml", type: "message/rfc822"), in: at)
+            draft.files = [try await upload(raw, name: Draft.attachedMessageName(email), type: "message/rfc822", for: draft)]
+            return draft
+        } catch {
+            alert = error.localizedDescription
+            return nil
         }
     }
 
