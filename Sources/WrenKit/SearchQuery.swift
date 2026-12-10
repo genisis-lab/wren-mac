@@ -1,11 +1,13 @@
 import Foundation
+import WrenEngine
 
-/// A search typed as on Wren on the web (src/server/mail/search.ts in genisis-lab/mail), as a JMAP Email/query
-/// filter: plain words, from: to: cc: bcc: subject: label: in: is: has: before: after: older_than: newer_than:
-/// larger: smaller:, quotes around words that go together ("Ada Lovelace"), and a leading "-" to leave out what
-/// matches. The few words Wren can't search by over JMAP (deliveredto:, category:, filename:, has:package) are
-/// listed in `unsupported` instead of being searched for. Each word adds at most three parameters to the query, and
-/// only the first 24 count (as on the web), so a search stays under the server's limit of 90.
+/// A search typed as on Wren on the web, as a JMAP Email/query filter: plain words, from: to: cc: bcc: subject:
+/// label: in: is: has: before: after: older_than: newer_than: larger: smaller:, quotes around words that go together
+/// ("Ada Lovelace"), and a leading "-" to leave out what matches. The search is read in Rust (engine/search), by the
+/// same code the web's server runs as WebAssembly, so a search means the same in both. The few words Wren can't
+/// search by over JMAP (deliveredto:, category:, filename:, has:package) are listed in `unsupported` instead of being
+/// searched for. Each word adds at most three parameters to the query, and only the first 24 count (as on the web),
+/// so a search stays under the server's limit of 90.
 public struct SearchQuery: Sendable, Equatable {
     /// The Email/query filter; nil when there's nothing to search for.
     public var filter: JSON?
@@ -29,70 +31,50 @@ public struct SearchQuery: Sendable, Equatable {
         func folder(_ role: String) -> JSON {
             .string(mailboxes.first { $0.role == role }?.id ?? role)
         }
-        // As on the web, a long query is cut short rather than refused.
-        for token in Self.tokens(text).prefix(24) {
-            let value = token.value
-            switch token.key {
-            case "from", "cc", "bcc", "subject":
-                add([token.key!: .string(value)], token.negate)
-            case "to":
+        func date(_ ms: Int64) -> JSON {
+            .string(utcDate(Date(timeIntervalSince1970: Double(ms) / 1000)))
+        }
+        for part in Self.parts(text, now: now) {
+            let negate = part.negate
+            switch part.term {
+            case .text(let value):
+                if negate { add(["text": .string(value)], true) } else { words.append(value) }
+            case .from(let value): add(["from": .string(value)], negate)
+            case .cc(let value): add(["cc": .string(value)], negate)
+            case .bcc(let value): add(["bcc": .string(value)], negate)
+            case .subject(let value): add(["subject": .string(value)], negate)
+            case .to(let value):
                 // Any of the recipients, as on the web.
-                add(["operator": "OR", "conditions": [["to": .string(value)], ["cc": .string(value)], ["bcc": .string(value)]]], token.negate)
-            case "label":
-                let label = mailboxes.first { $0.role == nil && $0.name.lowercased() == value.lowercased() }
-                add(label.map { ["inMailbox": .string($0.id)] } ?? Self.nothing, token.negate)
-            case "has":
-                switch value.lowercased() {
-                case "attachment", "attachments":
-                    add(["hasAttachment": true], token.negate)
-                case "label", "labels", "userlabel", "userlabels":
-                    // In a mailbox other than every folder: so in a label. Two parameters however many labels there
-                    // are (the server takes at most 90).
-                    let folders = Self.folderIds + mailboxes.compactMap { $0.role == nil || Self.folderIds.contains($0.id) ? nil : $0.id }
-                    add(["inMailboxOtherThan": .array(folders.map(JSON.string))], token.negate)
-                case "package", "packages", "tracking":
-                    unsupported.append(token.typed)
-                default:
-                    break // The web ignores what it doesn't know here.
-                }
-            case "is":
-                switch value.lowercased() {
-                case "unread": add(["notKeyword": "$seen"], token.negate)
-                case "read": add(["hasKeyword": "$seen"], token.negate)
-                case "starred": add(["hasKeyword": "$flagged"], token.negate)
-                case "important": add(["hasKeyword": "$important"], token.negate)
-                case "snoozed": add(["inMailbox": folder("snoozed")], token.negate)
-                default: break // The web ignores what it doesn't know here too.
-                }
-            case "in":
-                let name = value.lowercased()
-                if name == "anywhere" || name == "all" {
-                    scoped = true
-                    everywhere = true
-                } else if let role = Self.folders[name] {
-                    scoped = true
-                    add(["inMailbox": folder(role)], token.negate)
-                }
-            case "before", "after":
-                if let date = Self.date(value) { add([token.key!: .string(utcDate(date))], token.negate) }
-            case "older_than", "newer_than":
-                if let span = Self.span(value) {
-                    // Never before 1970, so a huge span still makes a date the server can read.
-                    let date = max(now.addingTimeInterval(-span), Date(timeIntervalSince1970: 0))
-                    add([token.key == "older_than" ? "before" : "after": .string(utcDate(date))], token.negate)
-                }
-            case "larger":
+                add(["operator": "OR", "conditions": [["to": .string(value)], ["cc": .string(value)], ["bcc": .string(value)]]], negate)
+            case .label(let name):
+                let label = mailboxes.first { $0.role == nil && $0.name.lowercased() == name.lowercased() }
+                add(label.map { ["inMailbox": .string($0.id)] } ?? Self.nothing, negate)
+            case .hasAttachment:
+                add(["hasAttachment": true], negate)
+            case .hasLabels:
+                // In a mailbox other than every folder: so in a label. Two parameters however many labels there are
+                // (the server takes at most 90).
+                let folders = Self.folderIds + mailboxes.compactMap { $0.role == nil || Self.folderIds.contains($0.id) ? nil : $0.id }
+                add(["inMailboxOtherThan": .array(folders.map(JSON.string))], negate)
+            case .unread: add(["notKeyword": "$seen"], negate)
+            case .read: add(["hasKeyword": "$seen"], negate)
+            case .starred: add(["hasKeyword": "$flagged"], negate)
+            case .important: add(["hasKeyword": "$important"], negate)
+            case .snoozed: add(["inMailbox": folder("snoozed")], negate)
+            case .folder(let name):
+                scoped = true
+                add(["inMailbox": folder(Self.folders[name] ?? name)], negate)
+            case .anywhere:
+                scoped = true
+                everywhere = true
+            case .before(let ms): add(["before": date(ms)], negate)
+            case .after(let ms): add(["after": date(ms)], negate)
+            case .larger(let bytes):
                 // The web finds mail bigger than the size; JMAP's minSize is "at least".
-                if let size = Self.size(value) { add(["minSize": .number(Double(size + 1))], token.negate) }
-            case "smaller":
-                if let size = Self.size(value) { add(["maxSize": .number(Double(size))], token.negate) }
-            case "deliveredto", "category", "filename":
-                unsupported.append(token.typed)
-            default:
-                // Plain words; a "key:value" the web doesn't know is searched as words too.
-                let text = token.key.map { "\($0) \(value)" } ?? value
-                if text.trimmingCharacters(in: .whitespaces).isEmpty { break }
-                if token.negate { add(["text": .string(text)], true) } else { words.append(text) }
+                add(["minSize": .number(Double(bytes + 1))], negate)
+            case .smaller(let bytes): add(["maxSize": .number(Double(bytes))], negate)
+            case .deliveredTo, .filename, .category, .hasPackage:
+                unsupported.append(part.typed)
             }
         }
         if !words.isEmpty { conditions.append(["text": .string(words.joined(separator: " "))]) }
@@ -104,62 +86,23 @@ public struct SearchQuery: Sendable, Equatable {
     /// Wren's folder mailboxes (src/server/jmap/ids.ts); every message is in one of them.
     static let folderIds = ["inbox", "archive", "drafts", "sent", "junk", "trash", "snoozed"]
 
+    /// A search read into terms, by the shared parser (only the first 24 words count; words that ask for nothing
+    /// Wren knows, such as is:sparkly, are left out).
+    static func parts(_ text: String, now: Date) -> [SearchPart] {
+        searchParse(text: text, nowMs: Int64((now.timeIntervalSince1970 * 1000).rounded(.down)))
+    }
+
     struct Token: Equatable {
         var key: String?
         var value: String
         var negate: Bool
-        /// As it was typed, to say so when it can't be searched by.
+        /// As it was typed.
         var typed: String
     }
 
     /// Words, key:value pairs and "quoted words", each maybe with a leading "-" (the web's tokenizer).
     static func tokens(_ text: String) -> [Token] {
-        let regex = try! NSRegularExpression(pattern: #"(-)?(?:([a-z_]+):)?(?:"([^"]*)"|(\S+))"#, options: [.caseInsensitive])
-        let ns = text as NSString
-        return regex.matches(in: text, range: NSRange(location: 0, length: ns.length)).compactMap { m in
-            func group(_ i: Int) -> String? { m.range(at: i).location == NSNotFound ? nil : ns.substring(with: m.range(at: i)) }
-            let key = group(2)?.lowercased()
-            let value = group(3) ?? group(4) ?? ""
-            if value.isEmpty && key == nil { return nil }
-            return Token(key: key, value: value, negate: group(1) != nil, typed: ns.substring(with: m.range))
-        }
-    }
-
-    /// 2026/11/05 or 2026-11-05 (midnight UTC, as on the web), or a full ISO 8601 time.
-    static func date(_ text: String) -> Date? {
-        let parts = text.split(whereSeparator: { $0 == "/" || $0 == "-" })
-        if parts.count == 3, parts[0].count == 4, let y = Int(parts[0]), let m = Int(parts[1]), let d = Int(parts[2]), (1...12).contains(m), (1...31).contains(d) {
-            var utc = Calendar(identifier: .gregorian)
-            utc.timeZone = TimeZone(identifier: "UTC")!
-            return utc.date(from: DateComponents(year: y, month: m, day: d))
-        }
-        return parseUTCDate(text)
-    }
-
-    /// 3d, 2m or 1y: days, 30-day months and 365-day years, as on the web.
-    static func span(_ text: String) -> TimeInterval? {
-        let digits = text.dropLast()
-        guard let unit = text.last?.lowercased(), !digits.isEmpty, digits.count < 10, digits.allSatisfy({ $0.isASCII && $0.isNumber }),
-              let n = Double(digits) else { return nil }
-        let day = 86_400.0
-        switch unit {
-        case "d": return n * day
-        case "m": return n * 30 * day
-        case "y": return n * 365 * day
-        default: return nil
-        }
-    }
-
-    /// 500k, 2.5M, 1GB or a number of bytes (1024s, as on the web).
-    static func size(_ text: String) -> Int? {
-        let regex = try! NSRegularExpression(pattern: #"^(\d{1,12}(?:\.\d{1,6})?)([kmg]?)b?$"#, options: [.caseInsensitive])
-        let ns = text as NSString
-        guard let m = regex.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)), let n = Double(ns.substring(with: m.range(at: 1))) else { return nil }
-        let unit = ns.substring(with: m.range(at: 2)).lowercased()
-        let units: [String: Double] = ["k": 1024, "m": 1024 * 1024, "g": 1024 * 1024 * 1024]
-        let multiplier = units[unit] ?? 1
-        // At most a petabyte, which no message comes near.
-        return Int(min(n * multiplier, 1e15).rounded())
+        searchTokens(text: text).map { Token(key: $0.key, value: $0.value, negate: $0.negate, typed: $0.typed) }
     }
 }
 

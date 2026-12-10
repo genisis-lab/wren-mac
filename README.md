@@ -12,7 +12,8 @@ mail apps have to be turned on in Wren (Admin → Settings & policies → Securi
   Scheduled, every message in Drafts), with a Dock badge of unread conversations. In Starred, Important
   and All Mail an action takes the whole conversation, as on the web, and archived mail stays in the view
 - Opens with your mail showing, and shows what you've looked at when you're offline: the last list
-  of each mailbox and the 150 conversations you opened most recently are kept on your Mac. What you
+  of each mailbox and the 150 conversations you opened most recently are kept on your Mac, and a search
+  made offline looks through the lists kept there. What you
   move, read, star, mark as important, label or snooze offline is sent when Wren can be reached again
   (even after quitting). So is a message you send offline, as on the web: the sidebar says how many are
   waiting, and one Wren then refuses is left in Drafts with a note. Encrypting needs everyone's keys from
@@ -115,7 +116,7 @@ mail apps have to be turned on in Wren (Admin → Settings & policies → Securi
 - Each account's app password is kept in your login keychain. The server address must be `https`
   (plain `http` only works for `localhost`).
 - The mail kept for offline use is in `~/Library/Application Support/Wren/Cache`, one folder per
-  account, and is deleted when you remove the account.
+  account with a SQLite file (`Mail.sqlite`), and is deleted when you remove the account.
 - HTML mail is shown with JavaScript off, no cookies or storage, and a Content-Security-Policy
   that blocks everything from the web until you click **Load Remote Content** (or turn it on
   in Settings → Viewing). Links open in your browser; hovering one shows where it really goes, and one
@@ -233,6 +234,7 @@ first, and tell the linker where it is:
 
 ```sh
 cargo test --manifest-path engine/Cargo.toml
+cargo test --manifest-path engine/search/Cargo.toml
 scripts/build-engine.sh
 swift test -Xlinker -L"$PWD/engine/build"
 ```

@@ -400,6 +400,22 @@ fileprivate final class UniffiHandleMap<T>: @unchecked Sendable {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterUInt32: FfiConverterPrimitive {
+    typealias FfiType = UInt32
+    typealias SwiftType = UInt32
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> UInt32 {
+        return try lift(readInt(&buf))
+    }
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        writeInt(&buf, lower(value))
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterUInt64: FfiConverterPrimitive {
     typealias FfiType = UInt64
     typealias SwiftType = UInt64
@@ -510,6 +526,654 @@ fileprivate struct FfiConverterData: FfiConverterRustBuffer {
         writeInt(&buf, len)
         writeBytes(&buf, value)
     }
+}
+
+
+
+
+/**
+ * Follows `Email/changes` from a state: ask from `since()`, hand each answer to `read`, until it's done.
+ */
+public protocol ChangesFollowerProtocol: AnyObject, Sendable {
+    
+    /**
+     * A page of `Email/changes`: its ids, `newState` and `hasMoreChanges`.
+     */
+    func read(created: [String], updated: [String], destroyed: [String], newState: String, hasMore: Bool)  -> ChangesStep
+    
+    /**
+     * The state to ask for changes since.
+     */
+    func since()  -> String
+    
+}
+/**
+ * Follows `Email/changes` from a state: ask from `since()`, hand each answer to `read`, until it's done.
+ */
+open class ChangesFollower: ChangesFollowerProtocol, @unchecked Sendable {
+    fileprivate let pointer: UnsafeMutableRawPointer!
+
+    /// Used to instantiate a [FFIObject] without an actual pointer, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoPointer {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromRawPointer pointer: UnsafeMutableRawPointer) {
+        self.pointer = pointer
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noPointer: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing [Pointer] the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noPointer: NoPointer) {
+        self.pointer = nil
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiClonePointer() -> UnsafeMutableRawPointer {
+        return try! rustCall { uniffi_wren_engine_fn_clone_changesfollower(self.pointer, $0) }
+    }
+public convenience init(since: String) {
+    let pointer =
+        try! rustCall() {
+    uniffi_wren_engine_fn_constructor_changesfollower_new(
+        FfiConverterString.lower(since),$0
+    )
+}
+    self.init(unsafeFromRawPointer: pointer)
+}
+
+    deinit {
+        guard let pointer = pointer else {
+            return
+        }
+
+        try! rustCall { uniffi_wren_engine_fn_free_changesfollower(pointer, $0) }
+    }
+
+    
+
+    
+    /**
+     * A page of `Email/changes`: its ids, `newState` and `hasMoreChanges`.
+     */
+open func read(created: [String], updated: [String], destroyed: [String], newState: String, hasMore: Bool) -> ChangesStep  {
+    return try!  FfiConverterTypeChangesStep_lift(try! rustCall() {
+    uniffi_wren_engine_fn_method_changesfollower_read(self.uniffiClonePointer(),
+        FfiConverterSequenceString.lower(created),
+        FfiConverterSequenceString.lower(updated),
+        FfiConverterSequenceString.lower(destroyed),
+        FfiConverterString.lower(newState),
+        FfiConverterBool.lower(hasMore),$0
+    )
+})
+}
+    
+    /**
+     * The state to ask for changes since.
+     */
+open func since() -> String  {
+    return try!  FfiConverterString.lift(try! rustCall() {
+    uniffi_wren_engine_fn_method_changesfollower_since(self.uniffiClonePointer(),$0
+    )
+})
+}
+    
+
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeChangesFollower: FfiConverter {
+
+    typealias FfiType = UnsafeMutableRawPointer
+    typealias SwiftType = ChangesFollower
+
+    public static func lift(_ pointer: UnsafeMutableRawPointer) throws -> ChangesFollower {
+        return ChangesFollower(unsafeFromRawPointer: pointer)
+    }
+
+    public static func lower(_ value: ChangesFollower) -> UnsafeMutableRawPointer {
+        return value.uniffiClonePointer()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ChangesFollower {
+        let v: UInt64 = try readInt(&buf)
+        // The Rust code won't compile if a pointer won't fit in a UInt64.
+        // We have to go via `UInt` because that's the thing that's the size of a pointer.
+        let ptr = UnsafeMutableRawPointer(bitPattern: UInt(truncatingIfNeeded: v))
+        if (ptr == nil) {
+            throw UniffiInternalError.unexpectedNullPointer
+        }
+        return try lift(ptr!)
+    }
+
+    public static func write(_ value: ChangesFollower, into buf: inout [UInt8]) {
+        // This fiddling is because `Int` is the thing that's the same size as a pointer.
+        // The Rust code won't compile if a pointer won't fit in a `UInt64`.
+        writeInt(&buf, UInt64(bitPattern: Int64(Int(bitPattern: lower(value)))))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeChangesFollower_lift(_ pointer: UnsafeMutableRawPointer) throws -> ChangesFollower {
+    return try FfiConverterTypeChangesFollower.lift(pointer)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeChangesFollower_lower(_ value: ChangesFollower) -> UnsafeMutableRawPointer {
+    return FfiConverterTypeChangesFollower.lower(value)
+}
+
+
+
+
+
+
+/**
+ * Reads the push stream (server-sent events) a line at a time, as they arrive.
+ */
+public protocol PushStreamProtocol: AnyObject, Sendable {
+    
+    /**
+     * One line of the stream, without its line end. When it's a state change, the accounts that changed and their
+     * new states.
+     */
+    func line(line: String)  -> [String: String]?
+    
+}
+/**
+ * Reads the push stream (server-sent events) a line at a time, as they arrive.
+ */
+open class PushStream: PushStreamProtocol, @unchecked Sendable {
+    fileprivate let pointer: UnsafeMutableRawPointer!
+
+    /// Used to instantiate a [FFIObject] without an actual pointer, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoPointer {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromRawPointer pointer: UnsafeMutableRawPointer) {
+        self.pointer = pointer
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noPointer: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing [Pointer] the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noPointer: NoPointer) {
+        self.pointer = nil
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiClonePointer() -> UnsafeMutableRawPointer {
+        return try! rustCall { uniffi_wren_engine_fn_clone_pushstream(self.pointer, $0) }
+    }
+public convenience init() {
+    let pointer =
+        try! rustCall() {
+    uniffi_wren_engine_fn_constructor_pushstream_new($0
+    )
+}
+    self.init(unsafeFromRawPointer: pointer)
+}
+
+    deinit {
+        guard let pointer = pointer else {
+            return
+        }
+
+        try! rustCall { uniffi_wren_engine_fn_free_pushstream(pointer, $0) }
+    }
+
+    
+
+    
+    /**
+     * One line of the stream, without its line end. When it's a state change, the accounts that changed and their
+     * new states.
+     */
+open func line(line: String) -> [String: String]?  {
+    return try!  FfiConverterOptionDictionaryStringString.lift(try! rustCall() {
+    uniffi_wren_engine_fn_method_pushstream_line(self.uniffiClonePointer(),
+        FfiConverterString.lower(line),$0
+    )
+})
+}
+    
+
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypePushStream: FfiConverter {
+
+    typealias FfiType = UnsafeMutableRawPointer
+    typealias SwiftType = PushStream
+
+    public static func lift(_ pointer: UnsafeMutableRawPointer) throws -> PushStream {
+        return PushStream(unsafeFromRawPointer: pointer)
+    }
+
+    public static func lower(_ value: PushStream) -> UnsafeMutableRawPointer {
+        return value.uniffiClonePointer()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> PushStream {
+        let v: UInt64 = try readInt(&buf)
+        // The Rust code won't compile if a pointer won't fit in a UInt64.
+        // We have to go via `UInt` because that's the thing that's the size of a pointer.
+        let ptr = UnsafeMutableRawPointer(bitPattern: UInt(truncatingIfNeeded: v))
+        if (ptr == nil) {
+            throw UniffiInternalError.unexpectedNullPointer
+        }
+        return try lift(ptr!)
+    }
+
+    public static func write(_ value: PushStream, into buf: inout [UInt8]) {
+        // This fiddling is because `Int` is the thing that's the same size as a pointer.
+        // The Rust code won't compile if a pointer won't fit in a `UInt64`.
+        writeInt(&buf, UInt64(bitPattern: Int64(Int(bitPattern: lower(value)))))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePushStream_lift(_ pointer: UnsafeMutableRawPointer) throws -> PushStream {
+    return try FfiConverterTypePushStream.lift(pointer)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypePushStream_lower(_ value: PushStream) -> UnsafeMutableRawPointer {
+    return FfiConverterTypePushStream.lower(value)
+}
+
+
+
+
+
+
+/**
+ * A SQLite file. Closed by `close`, after which every call does nothing (a signed-out account's late requests
+ * can't bring its mail back).
+ */
+public protocol StoreProtocol: AnyObject, Sendable {
+    
+    /**
+     * Closes the file; nothing can be read or written through this store again.
+     */
+    func close() 
+    
+    func get(key: String)  -> Data?
+    
+    /**
+     * Keeps a mailbox's list for searching offline: its rows take the place of the ones saved from the same `list`
+     * before (a conversation that has left it goes, unless another list has it since).
+     */
+    func index(account: String, list: String, rows: [StoreRow]) 
+    
+    func put(key: String, value: Data) 
+    
+    /**
+     * Saves `value` in `group`, and when `keep` isn't 0 forgets the group's entries saved longest ago beyond `keep`.
+     */
+    func putKept(group: String, key: String, value: Data, keep: UInt32) 
+    
+    /**
+     * A queue's entries, in order.
+     */
+    func queueAll(queue: String)  -> [QueueItem]
+    
+    /**
+     * Replaces a queue's entries with `items`, in their order, all at once.
+     */
+    func queueSet(queue: String, items: [QueueItem]) throws 
+    
+    /**
+     * Searches the lists kept, read as the server reads a search (the shared parser), newest first. It finds only
+     * what was in a list when it was last shown, and looks for words in subjects, people and previews.
+     */
+    func search(request: StoreSearch)  -> StoreFound
+    
+}
+/**
+ * A SQLite file. Closed by `close`, after which every call does nothing (a signed-out account's late requests
+ * can't bring its mail back).
+ */
+open class Store: StoreProtocol, @unchecked Sendable {
+    fileprivate let pointer: UnsafeMutableRawPointer!
+
+    /// Used to instantiate a [FFIObject] without an actual pointer, for fakes in tests, mostly.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public struct NoPointer {
+        public init() {}
+    }
+
+    // TODO: We'd like this to be `private` but for Swifty reasons,
+    // we can't implement `FfiConverter` without making this `required` and we can't
+    // make it `required` without making it `public`.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    required public init(unsafeFromRawPointer pointer: UnsafeMutableRawPointer) {
+        self.pointer = pointer
+    }
+
+    // This constructor can be used to instantiate a fake object.
+    // - Parameter noPointer: Placeholder value so we can have a constructor separate from the default empty one that may be implemented for classes extending [FFIObject].
+    //
+    // - Warning:
+    //     Any object instantiated with this constructor cannot be passed to an actual Rust-backed object. Since there isn't a backing [Pointer] the FFI lower functions will crash.
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public init(noPointer: NoPointer) {
+        self.pointer = nil
+    }
+
+#if swift(>=5.8)
+    @_documentation(visibility: private)
+#endif
+    public func uniffiClonePointer() -> UnsafeMutableRawPointer {
+        return try! rustCall { uniffi_wren_engine_fn_clone_store(self.pointer, $0) }
+    }
+    // No primary constructor declared for this class.
+
+    deinit {
+        guard let pointer = pointer else {
+            return
+        }
+
+        try! rustCall { uniffi_wren_engine_fn_free_store(pointer, $0) }
+    }
+
+    
+    /**
+     * Opens the file at `path`, making it (and its folder) if needed.
+     */
+public static func `open`(path: String)throws  -> Store  {
+    return try  FfiConverterTypeStore_lift(try rustCallWithError(FfiConverterTypeEngineError_lift) {
+    uniffi_wren_engine_fn_constructor_store_open(
+        FfiConverterString.lower(path),$0
+    )
+})
+}
+    
+
+    
+    /**
+     * Closes the file; nothing can be read or written through this store again.
+     */
+open func close()  {try! rustCall() {
+    uniffi_wren_engine_fn_method_store_close(self.uniffiClonePointer(),$0
+    )
+}
+}
+    
+open func get(key: String) -> Data?  {
+    return try!  FfiConverterOptionData.lift(try! rustCall() {
+    uniffi_wren_engine_fn_method_store_get(self.uniffiClonePointer(),
+        FfiConverterString.lower(key),$0
+    )
+})
+}
+    
+    /**
+     * Keeps a mailbox's list for searching offline: its rows take the place of the ones saved from the same `list`
+     * before (a conversation that has left it goes, unless another list has it since).
+     */
+open func index(account: String, list: String, rows: [StoreRow])  {try! rustCall() {
+    uniffi_wren_engine_fn_method_store_index(self.uniffiClonePointer(),
+        FfiConverterString.lower(account),
+        FfiConverterString.lower(list),
+        FfiConverterSequenceTypeStoreRow.lower(rows),$0
+    )
+}
+}
+    
+open func put(key: String, value: Data)  {try! rustCall() {
+    uniffi_wren_engine_fn_method_store_put(self.uniffiClonePointer(),
+        FfiConverterString.lower(key),
+        FfiConverterData.lower(value),$0
+    )
+}
+}
+    
+    /**
+     * Saves `value` in `group`, and when `keep` isn't 0 forgets the group's entries saved longest ago beyond `keep`.
+     */
+open func putKept(group: String, key: String, value: Data, keep: UInt32)  {try! rustCall() {
+    uniffi_wren_engine_fn_method_store_put_kept(self.uniffiClonePointer(),
+        FfiConverterString.lower(group),
+        FfiConverterString.lower(key),
+        FfiConverterData.lower(value),
+        FfiConverterUInt32.lower(keep),$0
+    )
+}
+}
+    
+    /**
+     * A queue's entries, in order.
+     */
+open func queueAll(queue: String) -> [QueueItem]  {
+    return try!  FfiConverterSequenceTypeQueueItem.lift(try! rustCall() {
+    uniffi_wren_engine_fn_method_store_queue_all(self.uniffiClonePointer(),
+        FfiConverterString.lower(queue),$0
+    )
+})
+}
+    
+    /**
+     * Replaces a queue's entries with `items`, in their order, all at once.
+     */
+open func queueSet(queue: String, items: [QueueItem])throws   {try rustCallWithError(FfiConverterTypeEngineError_lift) {
+    uniffi_wren_engine_fn_method_store_queue_set(self.uniffiClonePointer(),
+        FfiConverterString.lower(queue),
+        FfiConverterSequenceTypeQueueItem.lower(items),$0
+    )
+}
+}
+    
+    /**
+     * Searches the lists kept, read as the server reads a search (the shared parser), newest first. It finds only
+     * what was in a list when it was last shown, and looks for words in subjects, people and previews.
+     */
+open func search(request: StoreSearch) -> StoreFound  {
+    return try!  FfiConverterTypeStoreFound_lift(try! rustCall() {
+    uniffi_wren_engine_fn_method_store_search(self.uniffiClonePointer(),
+        FfiConverterTypeStoreSearch_lower(request),$0
+    )
+})
+}
+    
+
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeStore: FfiConverter {
+
+    typealias FfiType = UnsafeMutableRawPointer
+    typealias SwiftType = Store
+
+    public static func lift(_ pointer: UnsafeMutableRawPointer) throws -> Store {
+        return Store(unsafeFromRawPointer: pointer)
+    }
+
+    public static func lower(_ value: Store) -> UnsafeMutableRawPointer {
+        return value.uniffiClonePointer()
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> Store {
+        let v: UInt64 = try readInt(&buf)
+        // The Rust code won't compile if a pointer won't fit in a UInt64.
+        // We have to go via `UInt` because that's the thing that's the size of a pointer.
+        let ptr = UnsafeMutableRawPointer(bitPattern: UInt(truncatingIfNeeded: v))
+        if (ptr == nil) {
+            throw UniffiInternalError.unexpectedNullPointer
+        }
+        return try lift(ptr!)
+    }
+
+    public static func write(_ value: Store, into buf: inout [UInt8]) {
+        // This fiddling is because `Int` is the thing that's the same size as a pointer.
+        // The Rust code won't compile if a pointer won't fit in a `UInt64`.
+        writeInt(&buf, UInt64(bitPattern: Int64(Int(bitPattern: lower(value)))))
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeStore_lift(_ pointer: UnsafeMutableRawPointer) throws -> Store {
+    return try FfiConverterTypeStore.lift(pointer)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeStore_lower(_ value: Store) -> UnsafeMutableRawPointer {
+    return FfiConverterTypeStore.lower(value)
+}
+
+
+
+
+/**
+ * The messages made, changed and deleted since a state, and the state they bring the app to.
+ */
+public struct EmailChangeSet {
+    public var created: [String]
+    public var updated: [String]
+    public var destroyed: [String]
+    public var newState: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(created: [String], updated: [String], destroyed: [String], newState: String) {
+        self.created = created
+        self.updated = updated
+        self.destroyed = destroyed
+        self.newState = newState
+    }
+}
+
+#if compiler(>=6)
+extension EmailChangeSet: Sendable {}
+#endif
+
+
+extension EmailChangeSet: Equatable, Hashable {
+    public static func ==(lhs: EmailChangeSet, rhs: EmailChangeSet) -> Bool {
+        if lhs.created != rhs.created {
+            return false
+        }
+        if lhs.updated != rhs.updated {
+            return false
+        }
+        if lhs.destroyed != rhs.destroyed {
+            return false
+        }
+        if lhs.newState != rhs.newState {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(created)
+        hasher.combine(updated)
+        hasher.combine(destroyed)
+        hasher.combine(newState)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeEmailChangeSet: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> EmailChangeSet {
+        return
+            try EmailChangeSet(
+                created: FfiConverterSequenceString.read(from: &buf), 
+                updated: FfiConverterSequenceString.read(from: &buf), 
+                destroyed: FfiConverterSequenceString.read(from: &buf), 
+                newState: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: EmailChangeSet, into buf: inout [UInt8]) {
+        FfiConverterSequenceString.write(value.created, into: &buf)
+        FfiConverterSequenceString.write(value.updated, into: &buf)
+        FfiConverterSequenceString.write(value.destroyed, into: &buf)
+        FfiConverterString.write(value.newState, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeEmailChangeSet_lift(_ buf: RustBuffer) throws -> EmailChangeSet {
+    return try FfiConverterTypeEmailChangeSet.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeEmailChangeSet_lower(_ value: EmailChangeSet) -> RustBuffer {
+    return FfiConverterTypeEmailChangeSet.lower(value)
 }
 
 
@@ -916,6 +1580,834 @@ public func FfiConverterTypeMimeMessage_lower(_ value: MimeMessage) -> RustBuffe
 
 
 /**
+ * One entry in a queue: its id, and itself (as the app encoded it).
+ */
+public struct QueueItem {
+    public var id: String
+    public var value: Data
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(id: String, value: Data) {
+        self.id = id
+        self.value = value
+    }
+}
+
+#if compiler(>=6)
+extension QueueItem: Sendable {}
+#endif
+
+
+extension QueueItem: Equatable, Hashable {
+    public static func ==(lhs: QueueItem, rhs: QueueItem) -> Bool {
+        if lhs.id != rhs.id {
+            return false
+        }
+        if lhs.value != rhs.value {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(id)
+        hasher.combine(value)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeQueueItem: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> QueueItem {
+        return
+            try QueueItem(
+                id: FfiConverterString.read(from: &buf), 
+                value: FfiConverterData.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: QueueItem, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterData.write(value.value, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeQueueItem_lift(_ buf: RustBuffer) throws -> QueueItem {
+    return try FfiConverterTypeQueueItem.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeQueueItem_lower(_ value: QueueItem) -> RustBuffer {
+    return FfiConverterTypeQueueItem.lower(value)
+}
+
+
+/**
+ * A word of a search, read.
+ */
+public struct SearchPart {
+    public var term: SearchTerm
+    public var negate: Bool
+    /**
+     * As typed, to say so when it can't be searched by.
+     */
+    public var typed: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(term: SearchTerm, negate: Bool, 
+        /**
+         * As typed, to say so when it can't be searched by.
+         */typed: String) {
+        self.term = term
+        self.negate = negate
+        self.typed = typed
+    }
+}
+
+#if compiler(>=6)
+extension SearchPart: Sendable {}
+#endif
+
+
+extension SearchPart: Equatable, Hashable {
+    public static func ==(lhs: SearchPart, rhs: SearchPart) -> Bool {
+        if lhs.term != rhs.term {
+            return false
+        }
+        if lhs.negate != rhs.negate {
+            return false
+        }
+        if lhs.typed != rhs.typed {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(term)
+        hasher.combine(negate)
+        hasher.combine(typed)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSearchPart: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SearchPart {
+        return
+            try SearchPart(
+                term: FfiConverterTypeSearchTerm.read(from: &buf), 
+                negate: FfiConverterBool.read(from: &buf), 
+                typed: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: SearchPart, into buf: inout [UInt8]) {
+        FfiConverterTypeSearchTerm.write(value.term, into: &buf)
+        FfiConverterBool.write(value.negate, into: &buf)
+        FfiConverterString.write(value.typed, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSearchPart_lift(_ buf: RustBuffer) throws -> SearchPart {
+    return try FfiConverterTypeSearchPart.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSearchPart_lower(_ value: SearchPart) -> RustBuffer {
+    return FfiConverterTypeSearchPart.lower(value)
+}
+
+
+/**
+ * A word of a search as typed.
+ */
+public struct SearchToken {
+    /**
+     * The key before the colon, lowercase; none for a plain word.
+     */
+    public var key: String?
+    /**
+     * The word, or what was in the quotes.
+     */
+    public var value: String
+    /**
+     * It began with "-": leave out what matches.
+     */
+    public var negate: Bool
+    /**
+     * The whole word as typed.
+     */
+    public var typed: String
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * The key before the colon, lowercase; none for a plain word.
+         */key: String?, 
+        /**
+         * The word, or what was in the quotes.
+         */value: String, 
+        /**
+         * It began with "-": leave out what matches.
+         */negate: Bool, 
+        /**
+         * The whole word as typed.
+         */typed: String) {
+        self.key = key
+        self.value = value
+        self.negate = negate
+        self.typed = typed
+    }
+}
+
+#if compiler(>=6)
+extension SearchToken: Sendable {}
+#endif
+
+
+extension SearchToken: Equatable, Hashable {
+    public static func ==(lhs: SearchToken, rhs: SearchToken) -> Bool {
+        if lhs.key != rhs.key {
+            return false
+        }
+        if lhs.value != rhs.value {
+            return false
+        }
+        if lhs.negate != rhs.negate {
+            return false
+        }
+        if lhs.typed != rhs.typed {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(key)
+        hasher.combine(value)
+        hasher.combine(negate)
+        hasher.combine(typed)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSearchToken: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SearchToken {
+        return
+            try SearchToken(
+                key: FfiConverterOptionString.read(from: &buf), 
+                value: FfiConverterString.read(from: &buf), 
+                negate: FfiConverterBool.read(from: &buf), 
+                typed: FfiConverterString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: SearchToken, into buf: inout [UInt8]) {
+        FfiConverterOptionString.write(value.key, into: &buf)
+        FfiConverterString.write(value.value, into: &buf)
+        FfiConverterBool.write(value.negate, into: &buf)
+        FfiConverterString.write(value.typed, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSearchToken_lift(_ buf: RustBuffer) throws -> SearchToken {
+    return try FfiConverterTypeSearchToken.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSearchToken_lower(_ value: SearchToken) -> RustBuffer {
+    return FfiConverterTypeSearchToken.lower(value)
+}
+
+
+/**
+ * What a search of the store found, newest first.
+ */
+public struct StoreFound {
+    /**
+     * The rows, as they were saved.
+     */
+    public var rows: [Data]
+    /**
+     * How many there are, past `limit` too.
+     */
+    public var total: UInt64
+    /**
+     * What was typed that can't be searched offline (the lists kept don't have it), as typed.
+     */
+    public var unsupported: [String]
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(
+        /**
+         * The rows, as they were saved.
+         */rows: [Data], 
+        /**
+         * How many there are, past `limit` too.
+         */total: UInt64, 
+        /**
+         * What was typed that can't be searched offline (the lists kept don't have it), as typed.
+         */unsupported: [String]) {
+        self.rows = rows
+        self.total = total
+        self.unsupported = unsupported
+    }
+}
+
+#if compiler(>=6)
+extension StoreFound: Sendable {}
+#endif
+
+
+extension StoreFound: Equatable, Hashable {
+    public static func ==(lhs: StoreFound, rhs: StoreFound) -> Bool {
+        if lhs.rows != rhs.rows {
+            return false
+        }
+        if lhs.total != rhs.total {
+            return false
+        }
+        if lhs.unsupported != rhs.unsupported {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(rows)
+        hasher.combine(total)
+        hasher.combine(unsupported)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeStoreFound: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> StoreFound {
+        return
+            try StoreFound(
+                rows: FfiConverterSequenceData.read(from: &buf), 
+                total: FfiConverterUInt64.read(from: &buf), 
+                unsupported: FfiConverterSequenceString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: StoreFound, into buf: inout [UInt8]) {
+        FfiConverterSequenceData.write(value.rows, into: &buf)
+        FfiConverterUInt64.write(value.total, into: &buf)
+        FfiConverterSequenceString.write(value.unsupported, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeStoreFound_lift(_ buf: RustBuffer) throws -> StoreFound {
+    return try FfiConverterTypeStoreFound.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeStoreFound_lower(_ value: StoreFound) -> RustBuffer {
+    return FfiConverterTypeStoreFound.lower(value)
+}
+
+
+/**
+ * A mailbox of the account searched, for in: and label:.
+ */
+public struct StoreMailbox {
+    public var id: String
+    public var name: String
+    public var role: String?
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(id: String, name: String, role: String?) {
+        self.id = id
+        self.name = name
+        self.role = role
+    }
+}
+
+#if compiler(>=6)
+extension StoreMailbox: Sendable {}
+#endif
+
+
+extension StoreMailbox: Equatable, Hashable {
+    public static func ==(lhs: StoreMailbox, rhs: StoreMailbox) -> Bool {
+        if lhs.id != rhs.id {
+            return false
+        }
+        if lhs.name != rhs.name {
+            return false
+        }
+        if lhs.role != rhs.role {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(id)
+        hasher.combine(name)
+        hasher.combine(role)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeStoreMailbox: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> StoreMailbox {
+        return
+            try StoreMailbox(
+                id: FfiConverterString.read(from: &buf), 
+                name: FfiConverterString.read(from: &buf), 
+                role: FfiConverterOptionString.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: StoreMailbox, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.id, into: &buf)
+        FfiConverterString.write(value.name, into: &buf)
+        FfiConverterOptionString.write(value.role, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeStoreMailbox_lift(_ buf: RustBuffer) throws -> StoreMailbox {
+    return try FfiConverterTypeStoreMailbox.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeStoreMailbox_lower(_ value: StoreMailbox) -> RustBuffer {
+    return FfiConverterTypeStoreMailbox.lower(value)
+}
+
+
+/**
+ * A row of a mailbox's list, for searching offline: what the list shows of a conversation, and the row itself (as
+ * WrenKit encoded it) to show when it's found.
+ */
+public struct StoreRow {
+    public var threadId: String
+    /**
+     * When its newest message came (milliseconds since 1970).
+     */
+    public var receivedMs: Int64?
+    public var subject: String
+    /**
+     * Who it's from: names and addresses.
+     */
+    public var sender: String
+    /**
+     * Who it went to: names and addresses.
+     */
+    public var recipients: String
+    public var preview: String
+    public var mailboxIds: [String]
+    public var keywords: [String]
+    public var hasAttachment: Bool
+    public var json: Data
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(threadId: String, 
+        /**
+         * When its newest message came (milliseconds since 1970).
+         */receivedMs: Int64?, subject: String, 
+        /**
+         * Who it's from: names and addresses.
+         */sender: String, 
+        /**
+         * Who it went to: names and addresses.
+         */recipients: String, preview: String, mailboxIds: [String], keywords: [String], hasAttachment: Bool, json: Data) {
+        self.threadId = threadId
+        self.receivedMs = receivedMs
+        self.subject = subject
+        self.sender = sender
+        self.recipients = recipients
+        self.preview = preview
+        self.mailboxIds = mailboxIds
+        self.keywords = keywords
+        self.hasAttachment = hasAttachment
+        self.json = json
+    }
+}
+
+#if compiler(>=6)
+extension StoreRow: Sendable {}
+#endif
+
+
+extension StoreRow: Equatable, Hashable {
+    public static func ==(lhs: StoreRow, rhs: StoreRow) -> Bool {
+        if lhs.threadId != rhs.threadId {
+            return false
+        }
+        if lhs.receivedMs != rhs.receivedMs {
+            return false
+        }
+        if lhs.subject != rhs.subject {
+            return false
+        }
+        if lhs.sender != rhs.sender {
+            return false
+        }
+        if lhs.recipients != rhs.recipients {
+            return false
+        }
+        if lhs.preview != rhs.preview {
+            return false
+        }
+        if lhs.mailboxIds != rhs.mailboxIds {
+            return false
+        }
+        if lhs.keywords != rhs.keywords {
+            return false
+        }
+        if lhs.hasAttachment != rhs.hasAttachment {
+            return false
+        }
+        if lhs.json != rhs.json {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(threadId)
+        hasher.combine(receivedMs)
+        hasher.combine(subject)
+        hasher.combine(sender)
+        hasher.combine(recipients)
+        hasher.combine(preview)
+        hasher.combine(mailboxIds)
+        hasher.combine(keywords)
+        hasher.combine(hasAttachment)
+        hasher.combine(json)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeStoreRow: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> StoreRow {
+        return
+            try StoreRow(
+                threadId: FfiConverterString.read(from: &buf), 
+                receivedMs: FfiConverterOptionInt64.read(from: &buf), 
+                subject: FfiConverterString.read(from: &buf), 
+                sender: FfiConverterString.read(from: &buf), 
+                recipients: FfiConverterString.read(from: &buf), 
+                preview: FfiConverterString.read(from: &buf), 
+                mailboxIds: FfiConverterSequenceString.read(from: &buf), 
+                keywords: FfiConverterSequenceString.read(from: &buf), 
+                hasAttachment: FfiConverterBool.read(from: &buf), 
+                json: FfiConverterData.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: StoreRow, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.threadId, into: &buf)
+        FfiConverterOptionInt64.write(value.receivedMs, into: &buf)
+        FfiConverterString.write(value.subject, into: &buf)
+        FfiConverterString.write(value.sender, into: &buf)
+        FfiConverterString.write(value.recipients, into: &buf)
+        FfiConverterString.write(value.preview, into: &buf)
+        FfiConverterSequenceString.write(value.mailboxIds, into: &buf)
+        FfiConverterSequenceString.write(value.keywords, into: &buf)
+        FfiConverterBool.write(value.hasAttachment, into: &buf)
+        FfiConverterData.write(value.json, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeStoreRow_lift(_ buf: RustBuffer) throws -> StoreRow {
+    return try FfiConverterTypeStoreRow.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeStoreRow_lower(_ value: StoreRow) -> RustBuffer {
+    return FfiConverterTypeStoreRow.lower(value)
+}
+
+
+/**
+ * A search of what's kept, as the list would ask the server.
+ */
+public struct StoreSearch {
+    public var account: String
+    public var text: String
+    public var nowMs: Int64
+    public var mailboxes: [StoreMailbox]
+    /**
+     * The mailbox shown, or none to search all of the account's mail but `excluding`.
+     */
+    public var mailbox: String?
+    public var excluding: [String]
+    public var unreadOnly: Bool
+    public var limit: UInt32
+
+    // Default memberwise initializers are never public by default, so we
+    // declare one manually.
+    public init(account: String, text: String, nowMs: Int64, mailboxes: [StoreMailbox], 
+        /**
+         * The mailbox shown, or none to search all of the account's mail but `excluding`.
+         */mailbox: String?, excluding: [String], unreadOnly: Bool, limit: UInt32) {
+        self.account = account
+        self.text = text
+        self.nowMs = nowMs
+        self.mailboxes = mailboxes
+        self.mailbox = mailbox
+        self.excluding = excluding
+        self.unreadOnly = unreadOnly
+        self.limit = limit
+    }
+}
+
+#if compiler(>=6)
+extension StoreSearch: Sendable {}
+#endif
+
+
+extension StoreSearch: Equatable, Hashable {
+    public static func ==(lhs: StoreSearch, rhs: StoreSearch) -> Bool {
+        if lhs.account != rhs.account {
+            return false
+        }
+        if lhs.text != rhs.text {
+            return false
+        }
+        if lhs.nowMs != rhs.nowMs {
+            return false
+        }
+        if lhs.mailboxes != rhs.mailboxes {
+            return false
+        }
+        if lhs.mailbox != rhs.mailbox {
+            return false
+        }
+        if lhs.excluding != rhs.excluding {
+            return false
+        }
+        if lhs.unreadOnly != rhs.unreadOnly {
+            return false
+        }
+        if lhs.limit != rhs.limit {
+            return false
+        }
+        return true
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(account)
+        hasher.combine(text)
+        hasher.combine(nowMs)
+        hasher.combine(mailboxes)
+        hasher.combine(mailbox)
+        hasher.combine(excluding)
+        hasher.combine(unreadOnly)
+        hasher.combine(limit)
+    }
+}
+
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeStoreSearch: FfiConverterRustBuffer {
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> StoreSearch {
+        return
+            try StoreSearch(
+                account: FfiConverterString.read(from: &buf), 
+                text: FfiConverterString.read(from: &buf), 
+                nowMs: FfiConverterInt64.read(from: &buf), 
+                mailboxes: FfiConverterSequenceTypeStoreMailbox.read(from: &buf), 
+                mailbox: FfiConverterOptionString.read(from: &buf), 
+                excluding: FfiConverterSequenceString.read(from: &buf), 
+                unreadOnly: FfiConverterBool.read(from: &buf), 
+                limit: FfiConverterUInt32.read(from: &buf)
+        )
+    }
+
+    public static func write(_ value: StoreSearch, into buf: inout [UInt8]) {
+        FfiConverterString.write(value.account, into: &buf)
+        FfiConverterString.write(value.text, into: &buf)
+        FfiConverterInt64.write(value.nowMs, into: &buf)
+        FfiConverterSequenceTypeStoreMailbox.write(value.mailboxes, into: &buf)
+        FfiConverterOptionString.write(value.mailbox, into: &buf)
+        FfiConverterSequenceString.write(value.excluding, into: &buf)
+        FfiConverterBool.write(value.unreadOnly, into: &buf)
+        FfiConverterUInt32.write(value.limit, into: &buf)
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeStoreSearch_lift(_ buf: RustBuffer) throws -> StoreSearch {
+    return try FfiConverterTypeStoreSearch.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeStoreSearch_lower(_ value: StoreSearch) -> RustBuffer {
+    return FfiConverterTypeStoreSearch.lower(value)
+}
+
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+/**
+ * What to do after a page of changes.
+ */
+
+public enum ChangesStep {
+    
+    /**
+     * Ask for the next page, from `ChangesFollower::since`.
+     */
+    case more
+    /**
+     * That was the last page.
+     */
+    case done(changes: EmailChangeSet
+    )
+    /**
+     * Too many pages: load everything afresh.
+     */
+    case tooMany
+}
+
+
+#if compiler(>=6)
+extension ChangesStep: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeChangesStep: FfiConverterRustBuffer {
+    typealias SwiftType = ChangesStep
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> ChangesStep {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .more
+        
+        case 2: return .done(changes: try FfiConverterTypeEmailChangeSet.read(from: &buf)
+        )
+        
+        case 3: return .tooMany
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: ChangesStep, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case .more:
+            writeInt(&buf, Int32(1))
+        
+        
+        case let .done(changes):
+            writeInt(&buf, Int32(2))
+            FfiConverterTypeEmailChangeSet.write(changes, into: &buf)
+            
+        
+        case .tooMany:
+            writeInt(&buf, Int32(3))
+        
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeChangesStep_lift(_ buf: RustBuffer) throws -> ChangesStep {
+    return try FfiConverterTypeChangesStep.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeChangesStep_lower(_ value: ChangesStep) -> RustBuffer {
+    return FfiConverterTypeChangesStep.lower(value)
+}
+
+
+extension ChangesStep: Equatable, Hashable {}
+
+
+
+
+
+
+
+/**
  * What can go wrong in the engine, as Swift sees it (`EngineError`).
  */
 public enum EngineError: Swift.Error {
@@ -996,6 +2488,308 @@ extension EngineError: Foundation.LocalizedError {
 
 
 
+// Note that we don't yet support `indirect` for enums.
+// See https://github.com/mozilla/uniffi-rs/issues/396 for further discussion.
+/**
+ * What a word of a search asks for.
+ */
+
+public enum SearchTerm {
+    
+    /**
+     * Words to find; a `key:value` with a key Wren doesn't know is searched as "key value".
+     */
+    case text(value: String
+    )
+    case from(value: String
+    )
+    /**
+     * Any recipient: To, Cc or Bcc.
+     */
+    case to(value: String
+    )
+    case cc(value: String
+    )
+    case bcc(value: String
+    )
+    case subject(value: String
+    )
+    case deliveredTo(value: String
+    )
+    case filename(value: String
+    )
+    /**
+     * A label, by name.
+     */
+    case label(name: String
+    )
+    /**
+     * An inbox tab: primary, updates or promotions.
+     */
+    case category(name: String
+    )
+    case hasAttachment
+    case hasLabels
+    case hasPackage
+    case unread
+    case read
+    case starred
+    case important
+    case snoozed
+    /**
+     * in:…, by the web's name: inbox, sent, drafts, archive, spam or trash.
+     */
+    case folder(name: String
+    )
+    /**
+     * in:anywhere: Spam and Trash too.
+     */
+    case anywhere
+    /**
+     * Received before this time (milliseconds since 1970).
+     */
+    case before(ms: Int64
+    )
+    /**
+     * Received at this time or after.
+     */
+    case after(ms: Int64
+    )
+    /**
+     * Bigger than this many bytes.
+     */
+    case larger(bytes: Int64
+    )
+    /**
+     * Smaller than this many bytes.
+     */
+    case smaller(bytes: Int64
+    )
+}
+
+
+#if compiler(>=6)
+extension SearchTerm: Sendable {}
+#endif
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public struct FfiConverterTypeSearchTerm: FfiConverterRustBuffer {
+    typealias SwiftType = SearchTerm
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SearchTerm {
+        let variant: Int32 = try readInt(&buf)
+        switch variant {
+        
+        case 1: return .text(value: try FfiConverterString.read(from: &buf)
+        )
+        
+        case 2: return .from(value: try FfiConverterString.read(from: &buf)
+        )
+        
+        case 3: return .to(value: try FfiConverterString.read(from: &buf)
+        )
+        
+        case 4: return .cc(value: try FfiConverterString.read(from: &buf)
+        )
+        
+        case 5: return .bcc(value: try FfiConverterString.read(from: &buf)
+        )
+        
+        case 6: return .subject(value: try FfiConverterString.read(from: &buf)
+        )
+        
+        case 7: return .deliveredTo(value: try FfiConverterString.read(from: &buf)
+        )
+        
+        case 8: return .filename(value: try FfiConverterString.read(from: &buf)
+        )
+        
+        case 9: return .label(name: try FfiConverterString.read(from: &buf)
+        )
+        
+        case 10: return .category(name: try FfiConverterString.read(from: &buf)
+        )
+        
+        case 11: return .hasAttachment
+        
+        case 12: return .hasLabels
+        
+        case 13: return .hasPackage
+        
+        case 14: return .unread
+        
+        case 15: return .read
+        
+        case 16: return .starred
+        
+        case 17: return .important
+        
+        case 18: return .snoozed
+        
+        case 19: return .folder(name: try FfiConverterString.read(from: &buf)
+        )
+        
+        case 20: return .anywhere
+        
+        case 21: return .before(ms: try FfiConverterInt64.read(from: &buf)
+        )
+        
+        case 22: return .after(ms: try FfiConverterInt64.read(from: &buf)
+        )
+        
+        case 23: return .larger(bytes: try FfiConverterInt64.read(from: &buf)
+        )
+        
+        case 24: return .smaller(bytes: try FfiConverterInt64.read(from: &buf)
+        )
+        
+        default: throw UniffiInternalError.unexpectedEnumCase
+        }
+    }
+
+    public static func write(_ value: SearchTerm, into buf: inout [UInt8]) {
+        switch value {
+        
+        
+        case let .text(value):
+            writeInt(&buf, Int32(1))
+            FfiConverterString.write(value, into: &buf)
+            
+        
+        case let .from(value):
+            writeInt(&buf, Int32(2))
+            FfiConverterString.write(value, into: &buf)
+            
+        
+        case let .to(value):
+            writeInt(&buf, Int32(3))
+            FfiConverterString.write(value, into: &buf)
+            
+        
+        case let .cc(value):
+            writeInt(&buf, Int32(4))
+            FfiConverterString.write(value, into: &buf)
+            
+        
+        case let .bcc(value):
+            writeInt(&buf, Int32(5))
+            FfiConverterString.write(value, into: &buf)
+            
+        
+        case let .subject(value):
+            writeInt(&buf, Int32(6))
+            FfiConverterString.write(value, into: &buf)
+            
+        
+        case let .deliveredTo(value):
+            writeInt(&buf, Int32(7))
+            FfiConverterString.write(value, into: &buf)
+            
+        
+        case let .filename(value):
+            writeInt(&buf, Int32(8))
+            FfiConverterString.write(value, into: &buf)
+            
+        
+        case let .label(name):
+            writeInt(&buf, Int32(9))
+            FfiConverterString.write(name, into: &buf)
+            
+        
+        case let .category(name):
+            writeInt(&buf, Int32(10))
+            FfiConverterString.write(name, into: &buf)
+            
+        
+        case .hasAttachment:
+            writeInt(&buf, Int32(11))
+        
+        
+        case .hasLabels:
+            writeInt(&buf, Int32(12))
+        
+        
+        case .hasPackage:
+            writeInt(&buf, Int32(13))
+        
+        
+        case .unread:
+            writeInt(&buf, Int32(14))
+        
+        
+        case .read:
+            writeInt(&buf, Int32(15))
+        
+        
+        case .starred:
+            writeInt(&buf, Int32(16))
+        
+        
+        case .important:
+            writeInt(&buf, Int32(17))
+        
+        
+        case .snoozed:
+            writeInt(&buf, Int32(18))
+        
+        
+        case let .folder(name):
+            writeInt(&buf, Int32(19))
+            FfiConverterString.write(name, into: &buf)
+            
+        
+        case .anywhere:
+            writeInt(&buf, Int32(20))
+        
+        
+        case let .before(ms):
+            writeInt(&buf, Int32(21))
+            FfiConverterInt64.write(ms, into: &buf)
+            
+        
+        case let .after(ms):
+            writeInt(&buf, Int32(22))
+            FfiConverterInt64.write(ms, into: &buf)
+            
+        
+        case let .larger(bytes):
+            writeInt(&buf, Int32(23))
+            FfiConverterInt64.write(bytes, into: &buf)
+            
+        
+        case let .smaller(bytes):
+            writeInt(&buf, Int32(24))
+            FfiConverterInt64.write(bytes, into: &buf)
+            
+        }
+    }
+}
+
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSearchTerm_lift(_ buf: RustBuffer) throws -> SearchTerm {
+    return try FfiConverterTypeSearchTerm.lift(buf)
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+public func FfiConverterTypeSearchTerm_lower(_ value: SearchTerm) -> RustBuffer {
+    return FfiConverterTypeSearchTerm.lower(value)
+}
+
+
+extension SearchTerm: Equatable, Hashable {}
+
+
+
+
+
+
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
@@ -1071,6 +2865,30 @@ fileprivate struct FfiConverterOptionData: FfiConverterRustBuffer {
 #if swift(>=5.8)
 @_documentation(visibility: private)
 #endif
+fileprivate struct FfiConverterOptionDictionaryStringString: FfiConverterRustBuffer {
+    typealias SwiftType = [String: String]?
+
+    public static func write(_ value: SwiftType, into buf: inout [UInt8]) {
+        guard let value = value else {
+            writeInt(&buf, Int8(0))
+            return
+        }
+        writeInt(&buf, Int8(1))
+        FfiConverterDictionaryStringString.write(value, into: &buf)
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> SwiftType {
+        switch try readInt(&buf) as Int8 {
+        case 0: return nil
+        case 1: return try FfiConverterDictionaryStringString.read(from: &buf)
+        default: throw UniffiInternalError.unexpectedOptionalTag
+        }
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
 fileprivate struct FfiConverterSequenceString: FfiConverterRustBuffer {
     typealias SwiftType = [String]
 
@@ -1088,6 +2906,31 @@ fileprivate struct FfiConverterSequenceString: FfiConverterRustBuffer {
         seq.reserveCapacity(Int(len))
         for _ in 0 ..< len {
             seq.append(try FfiConverterString.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceData: FfiConverterRustBuffer {
+    typealias SwiftType = [Data]
+
+    public static func write(_ value: [Data], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterData.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [Data] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [Data]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterData.read(from: &buf))
         }
         return seq
     }
@@ -1140,6 +2983,157 @@ fileprivate struct FfiConverterSequenceTypeMimeFile: FfiConverterRustBuffer {
             seq.append(try FfiConverterTypeMimeFile.read(from: &buf))
         }
         return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeQueueItem: FfiConverterRustBuffer {
+    typealias SwiftType = [QueueItem]
+
+    public static func write(_ value: [QueueItem], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeQueueItem.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [QueueItem] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [QueueItem]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeQueueItem.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeSearchPart: FfiConverterRustBuffer {
+    typealias SwiftType = [SearchPart]
+
+    public static func write(_ value: [SearchPart], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeSearchPart.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [SearchPart] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [SearchPart]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeSearchPart.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeSearchToken: FfiConverterRustBuffer {
+    typealias SwiftType = [SearchToken]
+
+    public static func write(_ value: [SearchToken], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeSearchToken.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [SearchToken] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [SearchToken]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeSearchToken.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeStoreMailbox: FfiConverterRustBuffer {
+    typealias SwiftType = [StoreMailbox]
+
+    public static func write(_ value: [StoreMailbox], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeStoreMailbox.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [StoreMailbox] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [StoreMailbox]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeStoreMailbox.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterSequenceTypeStoreRow: FfiConverterRustBuffer {
+    typealias SwiftType = [StoreRow]
+
+    public static func write(_ value: [StoreRow], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for item in value {
+            FfiConverterTypeStoreRow.write(item, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [StoreRow] {
+        let len: Int32 = try readInt(&buf)
+        var seq = [StoreRow]()
+        seq.reserveCapacity(Int(len))
+        for _ in 0 ..< len {
+            seq.append(try FfiConverterTypeStoreRow.read(from: &buf))
+        }
+        return seq
+    }
+}
+
+#if swift(>=5.8)
+@_documentation(visibility: private)
+#endif
+fileprivate struct FfiConverterDictionaryStringString: FfiConverterRustBuffer {
+    public static func write(_ value: [String: String], into buf: inout [UInt8]) {
+        let len = Int32(value.count)
+        writeInt(&buf, len)
+        for (key, value) in value {
+            FfiConverterString.write(key, into: &buf)
+            FfiConverterString.write(value, into: &buf)
+        }
+    }
+
+    public static func read(from buf: inout (data: Data, offset: Data.Index)) throws -> [String: String] {
+        let len: Int32 = try readInt(&buf)
+        var dict = [String: String]()
+        dict.reserveCapacity(Int(len))
+        for _ in 0..<len {
+            let key = try FfiConverterString.read(from: &buf)
+            let value = try FfiConverterString.read(from: &buf)
+            dict[key] = value
+        }
+        return dict
     }
 }
 public func mboxAsctime(seconds: Int64) -> String  {
@@ -1253,6 +3247,49 @@ public func mimeSignedPart(raw: Data) -> Data?  {
     )
 })
 }
+/**
+ * A push event's data (a JMAP StateChange): for each account that changed, the newest state it names, Email's
+ * first, then Thread's, then Mailbox's. Nothing when it can't be read.
+ */
+public func pushChangedStates(data: String) -> [String: String]  {
+    return try!  FfiConverterDictionaryStringString.lift(try! rustCall() {
+    uniffi_wren_engine_fn_func_push_changed_states(
+        FfiConverterString.lower(data),$0
+    )
+})
+}
+/**
+ * A search read into terms (only the first 24 words count). `now_ms` is what older_than: and newer_than: count
+ * back from.
+ */
+public func searchParse(text: String, nowMs: Int64) -> [SearchPart]  {
+    return try!  FfiConverterSequenceTypeSearchPart.lift(try! rustCall() {
+    uniffi_wren_engine_fn_func_search_parse(
+        FfiConverterString.lower(text),
+        FfiConverterInt64.lower(nowMs),$0
+    )
+})
+}
+/**
+ * The words of a search, as typed.
+ */
+public func searchTokens(text: String) -> [SearchToken]  {
+    return try!  FfiConverterSequenceTypeSearchToken.lift(try! rustCall() {
+    uniffi_wren_engine_fn_func_search_tokens(
+        FfiConverterString.lower(text),$0
+    )
+})
+}
+/**
+ * Across several pages an id can show up more than once: made then changed is made, anything deleted is deleted.
+ */
+public func tidied(changes: EmailChangeSet) -> EmailChangeSet  {
+    return try!  FfiConverterTypeEmailChangeSet_lift(try! rustCall() {
+    uniffi_wren_engine_fn_func_tidied(
+        FfiConverterTypeEmailChangeSet_lower(changes),$0
+    )
+})
+}
 
 private enum InitializationResult {
     case ok
@@ -1303,6 +3340,60 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_wren_engine_checksum_func_mime_signed_part() != 4295) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_wren_engine_checksum_func_push_changed_states() != 8156) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_wren_engine_checksum_func_search_parse() != 15236) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_wren_engine_checksum_func_search_tokens() != 6158) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_wren_engine_checksum_func_tidied() != 28131) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_wren_engine_checksum_method_changesfollower_read() != 45264) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_wren_engine_checksum_method_changesfollower_since() != 3279) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_wren_engine_checksum_method_pushstream_line() != 24840) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_wren_engine_checksum_method_store_close() != 39916) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_wren_engine_checksum_method_store_get() != 52042) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_wren_engine_checksum_method_store_index() != 49174) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_wren_engine_checksum_method_store_put() != 33242) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_wren_engine_checksum_method_store_put_kept() != 3910) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_wren_engine_checksum_method_store_queue_all() != 38984) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_wren_engine_checksum_method_store_queue_set() != 4008) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_wren_engine_checksum_method_store_search() != 18600) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_wren_engine_checksum_constructor_changesfollower_new() != 26908) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_wren_engine_checksum_constructor_pushstream_new() != 51975) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_wren_engine_checksum_constructor_store_open() != 6738) {
         return InitializationResult.apiChecksumMismatch
     }
 

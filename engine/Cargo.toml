@@ -27,6 +27,13 @@ memmap2 = "0.9"
 memchr = "2"
 chrono = { version = "0.4", default-features = false, features = ["alloc"] }
 mail-parser = { version = "1", features = ["full_encoding"] }
+# How a search is read, shared with the web (engine/search, built to WebAssembly for genisis-lab/mail).
+wren-search = { path = "search" }
+# The offline store: SQLite, built in (with its full-text search, FTS5), so every Mac has the same one.
+rusqlite = { version = "0.44", features = ["bundled"] }
+# Reading JMAP's answers and the push stream for sync.
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 
 [profile.release]
 lto = true

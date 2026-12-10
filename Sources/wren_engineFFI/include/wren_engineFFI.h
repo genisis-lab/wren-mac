@@ -251,6 +251,107 @@ typedef void (*UniffiForeignFutureCompleteVoid)(uint64_t, UniffiForeignFutureStr
     );
 
 #endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_FN_CLONE_CHANGESFOLLOWER
+#define UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_FN_CLONE_CHANGESFOLLOWER
+void*_Nonnull uniffi_wren_engine_fn_clone_changesfollower(void*_Nonnull ptr, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_FN_FREE_CHANGESFOLLOWER
+#define UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_FN_FREE_CHANGESFOLLOWER
+void uniffi_wren_engine_fn_free_changesfollower(void*_Nonnull ptr, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_FN_CONSTRUCTOR_CHANGESFOLLOWER_NEW
+#define UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_FN_CONSTRUCTOR_CHANGESFOLLOWER_NEW
+void*_Nonnull uniffi_wren_engine_fn_constructor_changesfollower_new(RustBuffer since, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_FN_METHOD_CHANGESFOLLOWER_READ
+#define UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_FN_METHOD_CHANGESFOLLOWER_READ
+RustBuffer uniffi_wren_engine_fn_method_changesfollower_read(void*_Nonnull ptr, RustBuffer created, RustBuffer updated, RustBuffer destroyed, RustBuffer new_state, int8_t has_more, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_FN_METHOD_CHANGESFOLLOWER_SINCE
+#define UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_FN_METHOD_CHANGESFOLLOWER_SINCE
+RustBuffer uniffi_wren_engine_fn_method_changesfollower_since(void*_Nonnull ptr, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_FN_CLONE_PUSHSTREAM
+#define UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_FN_CLONE_PUSHSTREAM
+void*_Nonnull uniffi_wren_engine_fn_clone_pushstream(void*_Nonnull ptr, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_FN_FREE_PUSHSTREAM
+#define UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_FN_FREE_PUSHSTREAM
+void uniffi_wren_engine_fn_free_pushstream(void*_Nonnull ptr, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_FN_CONSTRUCTOR_PUSHSTREAM_NEW
+#define UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_FN_CONSTRUCTOR_PUSHSTREAM_NEW
+void*_Nonnull uniffi_wren_engine_fn_constructor_pushstream_new(RustCallStatus *_Nonnull out_status
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_FN_METHOD_PUSHSTREAM_LINE
+#define UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_FN_METHOD_PUSHSTREAM_LINE
+RustBuffer uniffi_wren_engine_fn_method_pushstream_line(void*_Nonnull ptr, RustBuffer line, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_FN_CLONE_STORE
+#define UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_FN_CLONE_STORE
+void*_Nonnull uniffi_wren_engine_fn_clone_store(void*_Nonnull ptr, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_FN_FREE_STORE
+#define UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_FN_FREE_STORE
+void uniffi_wren_engine_fn_free_store(void*_Nonnull ptr, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_FN_CONSTRUCTOR_STORE_OPEN
+#define UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_FN_CONSTRUCTOR_STORE_OPEN
+void*_Nonnull uniffi_wren_engine_fn_constructor_store_open(RustBuffer path, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_FN_METHOD_STORE_CLOSE
+#define UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_FN_METHOD_STORE_CLOSE
+void uniffi_wren_engine_fn_method_store_close(void*_Nonnull ptr, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_FN_METHOD_STORE_GET
+#define UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_FN_METHOD_STORE_GET
+RustBuffer uniffi_wren_engine_fn_method_store_get(void*_Nonnull ptr, RustBuffer key, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_FN_METHOD_STORE_INDEX
+#define UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_FN_METHOD_STORE_INDEX
+void uniffi_wren_engine_fn_method_store_index(void*_Nonnull ptr, RustBuffer account, RustBuffer list, RustBuffer rows, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_FN_METHOD_STORE_PUT
+#define UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_FN_METHOD_STORE_PUT
+void uniffi_wren_engine_fn_method_store_put(void*_Nonnull ptr, RustBuffer key, RustBuffer value, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_FN_METHOD_STORE_PUT_KEPT
+#define UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_FN_METHOD_STORE_PUT_KEPT
+void uniffi_wren_engine_fn_method_store_put_kept(void*_Nonnull ptr, RustBuffer group, RustBuffer key, RustBuffer value, uint32_t keep, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_FN_METHOD_STORE_QUEUE_ALL
+#define UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_FN_METHOD_STORE_QUEUE_ALL
+RustBuffer uniffi_wren_engine_fn_method_store_queue_all(void*_Nonnull ptr, RustBuffer queue, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_FN_METHOD_STORE_QUEUE_SET
+#define UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_FN_METHOD_STORE_QUEUE_SET
+void uniffi_wren_engine_fn_method_store_queue_set(void*_Nonnull ptr, RustBuffer queue, RustBuffer items, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_FN_METHOD_STORE_SEARCH
+#define UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_FN_METHOD_STORE_SEARCH
+RustBuffer uniffi_wren_engine_fn_method_store_search(void*_Nonnull ptr, RustBuffer request, RustCallStatus *_Nonnull out_status
+);
+#endif
 #ifndef UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_FN_FUNC_MBOX_ASCTIME
 #define UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_FN_FUNC_MBOX_ASCTIME
 RustBuffer uniffi_wren_engine_fn_func_mbox_asctime(int64_t seconds, RustCallStatus *_Nonnull out_status
@@ -309,6 +410,26 @@ RustBuffer uniffi_wren_engine_fn_func_mime_read(RustBuffer raw, RustCallStatus *
 #ifndef UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_FN_FUNC_MIME_SIGNED_PART
 #define UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_FN_FUNC_MIME_SIGNED_PART
 RustBuffer uniffi_wren_engine_fn_func_mime_signed_part(RustBuffer raw, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_FN_FUNC_PUSH_CHANGED_STATES
+#define UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_FN_FUNC_PUSH_CHANGED_STATES
+RustBuffer uniffi_wren_engine_fn_func_push_changed_states(RustBuffer data, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_FN_FUNC_SEARCH_PARSE
+#define UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_FN_FUNC_SEARCH_PARSE
+RustBuffer uniffi_wren_engine_fn_func_search_parse(RustBuffer text, int64_t now_ms, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_FN_FUNC_SEARCH_TOKENS
+#define UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_FN_FUNC_SEARCH_TOKENS
+RustBuffer uniffi_wren_engine_fn_func_search_tokens(RustBuffer text, RustCallStatus *_Nonnull out_status
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_FN_FUNC_TIDIED
+#define UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_FN_FUNC_TIDIED
+RustBuffer uniffi_wren_engine_fn_func_tidied(RustBuffer changes, RustCallStatus *_Nonnull out_status
 );
 #endif
 #ifndef UNIFFI_FFIDEF_FFI_WREN_ENGINE_RUSTBUFFER_ALLOC
@@ -660,6 +781,114 @@ uint16_t uniffi_wren_engine_checksum_func_mime_read(void
 #ifndef UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_CHECKSUM_FUNC_MIME_SIGNED_PART
 #define UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_CHECKSUM_FUNC_MIME_SIGNED_PART
 uint16_t uniffi_wren_engine_checksum_func_mime_signed_part(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_CHECKSUM_FUNC_PUSH_CHANGED_STATES
+#define UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_CHECKSUM_FUNC_PUSH_CHANGED_STATES
+uint16_t uniffi_wren_engine_checksum_func_push_changed_states(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_CHECKSUM_FUNC_SEARCH_PARSE
+#define UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_CHECKSUM_FUNC_SEARCH_PARSE
+uint16_t uniffi_wren_engine_checksum_func_search_parse(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_CHECKSUM_FUNC_SEARCH_TOKENS
+#define UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_CHECKSUM_FUNC_SEARCH_TOKENS
+uint16_t uniffi_wren_engine_checksum_func_search_tokens(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_CHECKSUM_FUNC_TIDIED
+#define UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_CHECKSUM_FUNC_TIDIED
+uint16_t uniffi_wren_engine_checksum_func_tidied(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_CHECKSUM_METHOD_CHANGESFOLLOWER_READ
+#define UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_CHECKSUM_METHOD_CHANGESFOLLOWER_READ
+uint16_t uniffi_wren_engine_checksum_method_changesfollower_read(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_CHECKSUM_METHOD_CHANGESFOLLOWER_SINCE
+#define UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_CHECKSUM_METHOD_CHANGESFOLLOWER_SINCE
+uint16_t uniffi_wren_engine_checksum_method_changesfollower_since(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_CHECKSUM_METHOD_PUSHSTREAM_LINE
+#define UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_CHECKSUM_METHOD_PUSHSTREAM_LINE
+uint16_t uniffi_wren_engine_checksum_method_pushstream_line(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_CHECKSUM_METHOD_STORE_CLOSE
+#define UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_CHECKSUM_METHOD_STORE_CLOSE
+uint16_t uniffi_wren_engine_checksum_method_store_close(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_CHECKSUM_METHOD_STORE_GET
+#define UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_CHECKSUM_METHOD_STORE_GET
+uint16_t uniffi_wren_engine_checksum_method_store_get(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_CHECKSUM_METHOD_STORE_INDEX
+#define UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_CHECKSUM_METHOD_STORE_INDEX
+uint16_t uniffi_wren_engine_checksum_method_store_index(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_CHECKSUM_METHOD_STORE_PUT
+#define UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_CHECKSUM_METHOD_STORE_PUT
+uint16_t uniffi_wren_engine_checksum_method_store_put(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_CHECKSUM_METHOD_STORE_PUT_KEPT
+#define UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_CHECKSUM_METHOD_STORE_PUT_KEPT
+uint16_t uniffi_wren_engine_checksum_method_store_put_kept(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_CHECKSUM_METHOD_STORE_QUEUE_ALL
+#define UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_CHECKSUM_METHOD_STORE_QUEUE_ALL
+uint16_t uniffi_wren_engine_checksum_method_store_queue_all(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_CHECKSUM_METHOD_STORE_QUEUE_SET
+#define UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_CHECKSUM_METHOD_STORE_QUEUE_SET
+uint16_t uniffi_wren_engine_checksum_method_store_queue_set(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_CHECKSUM_METHOD_STORE_SEARCH
+#define UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_CHECKSUM_METHOD_STORE_SEARCH
+uint16_t uniffi_wren_engine_checksum_method_store_search(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_CHECKSUM_CONSTRUCTOR_CHANGESFOLLOWER_NEW
+#define UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_CHECKSUM_CONSTRUCTOR_CHANGESFOLLOWER_NEW
+uint16_t uniffi_wren_engine_checksum_constructor_changesfollower_new(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_CHECKSUM_CONSTRUCTOR_PUSHSTREAM_NEW
+#define UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_CHECKSUM_CONSTRUCTOR_PUSHSTREAM_NEW
+uint16_t uniffi_wren_engine_checksum_constructor_pushstream_new(void
+    
+);
+#endif
+#ifndef UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_CHECKSUM_CONSTRUCTOR_STORE_OPEN
+#define UNIFFI_FFIDEF_UNIFFI_WREN_ENGINE_CHECKSUM_CONSTRUCTOR_STORE_OPEN
+uint16_t uniffi_wren_engine_checksum_constructor_store_open(void
     
 );
 #endif

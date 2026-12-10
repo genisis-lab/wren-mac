@@ -86,6 +86,21 @@ final class SearchQueryTests: XCTestCase {
         XCTAssertNil(filter("newer_than:1.5d"))
         XCTAssertNil(filter("newer_than:+3d"))
         XCTAssertNil(filter("newer_than:3w"))
+        // As Gmail reads them; a day that doesn't exist isn't one; a time without a zone is UTC.
+        XCTAssertEqual(filter("before:11/05/2026"), ["before": "2026-11-05T00:00:00Z"])
+        XCTAssertNil(filter("before:2026/02/30"))
+        XCTAssertEqual(filter("after:2026-11-05T09:30"), ["after": "2026-11-05T09:30:00Z"])
+        XCTAssertEqual(filter("after:2026-11-05T11:30:00+02:00"), ["after": "2026-11-05T09:30:00Z"])
+    }
+
+    func testTheSharedParserReadsWordsAsTheWebDoes() {
+        // The tokenizer the web's server runs too (engine/search, as WebAssembly there).
+        XCTAssertEqual(SearchQuery.tokens("-from:\"Bob Smith\" x-y:z -"), [
+            SearchQuery.Token(key: "from", value: "Bob Smith", negate: true, typed: "-from:\"Bob Smith\""),
+            SearchQuery.Token(key: nil, value: "x-y:z", negate: false, typed: "x-y:z"),
+            SearchQuery.Token(key: nil, value: "-", negate: false, typed: "-"),
+        ])
+        XCTAssertEqual(filter("caf\u{00e9}\u{00a0}\u{6771}\u{4eac}"), ["text": "caf\u{00e9} \u{6771}\u{4eac}"])
     }
 
     func testSizesAreThe1024sOfTheWeb() {

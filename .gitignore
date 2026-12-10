@@ -3,3 +3,4 @@ engine/target/
 build/
 xcuserdata/
 pgp/node_modules/
+engine/search/target/

@@ -689,19 +689,63 @@ final class WrenKitTests: XCTestCase {
         XCTAssertEqual(cache.list(account: "u1", mailbox: "L1C2/x")?.total, 9)
         XCTAssertNil(cache.list(account: "u1", mailbox: "archive"))
 
-        for (i, id) in ["T1", "T2", "T3"].enumerated() {
-            cache.saveThread([email], id: id)
-            // Distinct times, oldest first.
-            try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: Double(i) * 100)], ofItemAtPath: folder.appendingPathComponent("threads/\(id).json").path)
-        }
-        cache.saveThread([email], id: "T4")
+        for id in ["T1", "T2", "T3", "T4"] { cache.saveThread([email], id: id) }
         XCTAssertNil(cache.thread("T1"))
         XCTAssertNil(cache.thread("T2"))
         XCTAssertEqual(cache.thread("T3"), [email])
         XCTAssertEqual(cache.thread("T4"), [email])
+        // Saving one again makes it the newest.
+        cache.saveThread([email], id: "T3")
+        cache.saveThread([email], id: "T5")
+        XCTAssertEqual(cache.thread("T3"), [email])
+        XCTAssertNil(cache.thread("T4"))
+
+        // The lists kept can be searched offline, read as the server reads a search.
+        let other = Email(id: "M2T2C1", threadId: "T2C1", mailboxIds: ["inbox": true, "L3C100": true], keywords: ["$seen": true], from: [EmailAddress(name: "Grace Hopper", email: "grace@navy.mil")], subject: "Caf\u{00e9} plans", receivedAt: Date(timeIntervalSince1970: 1_793_000_000))
+        cache.saveList(.init(conversations: [Conversation(email: email, count: 2), Conversation(email: other, count: 1)], total: 2), account: "u1", mailbox: "inbox")
+        let boxes = [Mailbox(id: "inbox", name: "Inbox", role: "inbox", sortOrder: 1, totalEmails: 0, unreadEmails: 0), Mailbox(id: "L3C100", name: "Work", role: nil, sortOrder: 2, totalEmails: 0, unreadEmails: 0)]
+        XCTAssertEqual(cache.search("lunch", account: "u1", mailboxes: boxes, in: "inbox", limit: 50)?.list.conversations.map(\.id), ["T1C1"])
+        XCTAssertEqual(cache.search("cafe from:grace label:work", account: "u1", mailboxes: boxes, in: nil, limit: 50)?.list.conversations.map(\.id), ["T2C1"])
+        XCTAssertEqual(cache.search("", account: "u1", mailboxes: boxes, in: "inbox", unreadOnly: true, limit: 50)?.list.conversations.map(\.id), ["T1C1"])
+        let found = cache.search("larger:1M plans", account: "u1", mailboxes: boxes, in: nil, limit: 1)
+        XCTAssertEqual(found?.list.total, 1)
+        XCTAssertEqual(found?.unsupported, ["larger:1M"])
+        XCTAssertEqual(cache.search("lunch", account: "u2", mailboxes: boxes, in: nil, limit: 50)?.list.total, 0)
 
         cache.delete()
         XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))
+    }
+
+    private struct Waiting: Codable, Identifiable, Equatable {
+        var id = UUID()
+        var text: String
+    }
+
+    func testKeptListsMoveInFromTheirOldFileAndKeepTheirOrder() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("wren-kept-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let old = [Waiting(text: "b"), Waiting(text: "a")]
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try JSONEncoder().encode(old).write(to: folder.appendingPathComponent("Waiting.json"))
+        let changes = KeptList<Waiting>("changes", in: folder, legacyFile: "Waiting.json")
+        XCTAssertEqual(changes.load(), old)
+        // Moved into the store, and the file is gone.
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.appendingPathComponent("Waiting.json").path))
+        XCTAssertEqual(changes.load(), old)
+        let sends = KeptList<Waiting>("outbox", in: folder, legacyFile: "Outbox.json")
+        XCTAssertEqual(sends.load(), [])
+        let more = old + [Waiting(text: "c")]
+        changes.save(more)
+        sends.save([more[2]])
+        XCTAssertEqual(changes.load(), more)
+        XCTAssertEqual(sends.load(), [more[2]])
+        changes.save([])
+        XCTAssertEqual(changes.load(), [])
+        XCTAssertEqual(sends.load(), [more[2]])
+    }
+
+    func testChangesAreTidiedByTheEngine() {
+        XCTAssertEqual(EmailChanges(created: ["a", "b", "a"], updated: ["a", "c", "b"], destroyed: ["b", "b"], newState: "2").tidied(), EmailChanges(created: ["a"], updated: ["c"], destroyed: ["b"], newState: "2"))
     }
 
     func testWrongPasswordReadsWell() async {
