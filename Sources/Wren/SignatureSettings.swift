@@ -27,7 +27,7 @@ struct SignatureSettings: View {
         let login = store.login(loginId) ?? store.logins.first
         Form {
             if store.logins.count > 1 {
-                Picker("Account", selection: Binding(get: { login?.id }, set: { loginId = $0 })) {
+                Picker("Account", selection: Binding(get: { login?.id }, set: { switchTo($0, from: login) })) {
                     ForEach(store.logins) { Text($0.username).tag(Optional($0.id)) }
                 }
             }
@@ -37,7 +37,7 @@ struct SignatureSettings: View {
             } else if let login, saved != nil {
                 nameSection(login)
                 signatureSection(login)
-                saveRow(login)
+                statusRow
             } else if let error {
                 Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red)
             } else {
@@ -47,6 +47,33 @@ struct SignatureSettings: View {
         .formStyle(.grouped)
         .fixedSize(horizontal: false, vertical: true)
         .task(id: "\(login?.id ?? "") \(login?.personal?.id ?? "")") { await load(login) }
+        .task(id: Edits(prefs: prefs, name: name)) { await autosave(login) }
+        .onDisappear { if let login { saveIfChanged(login) } }
+    }
+
+    /// What the tab edits, so a pause after the last change can save it.
+    private struct Edits: Equatable {
+        var prefs: Preferences
+        var name: String
+    }
+
+    /// Save about a second after the last change; typing again cancels the wait.
+    private func autosave(_ login: Login?) async {
+        guard let login, changed else { return }
+        do { try await Task.sleep(nanoseconds: 1_000_000_000) } catch { return }
+        while busy {
+            do { try await Task.sleep(nanoseconds: 200_000_000) } catch { return }
+        }
+        saveIfChanged(login)
+    }
+
+    private func saveIfChanged(_ login: Login) {
+        if changed && !busy { save(login) }
+    }
+
+    private func switchTo(_ id: String?, from login: Login?) {
+        if let login { saveIfChanged(login) }
+        loginId = id
     }
 
     /// Your name, and which of your addresses new messages are from.
@@ -108,18 +135,17 @@ struct SignatureSettings: View {
         }
     }
 
-    private func saveRow(_ login: Login) -> some View {
+    /// A quiet note on where saving stands.
+    private var statusRow: some View {
         HStack {
-            if let error {
-                Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.red)
-            } else if savedNote {
-                Label("Saved", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
-            }
             Spacer()
-            if busy { ProgressView().controlSize(.small) }
-            Button("Save") { save(login) }
-                .keyboardShortcut(.defaultAction)
-                .disabled(busy || !changed)
+            if busy {
+                Text("Saving…").font(.caption).foregroundStyle(.secondary)
+            } else if let error {
+                Label(error, systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.red)
+            } else if savedNote {
+                Text("Saved").font(.caption).foregroundStyle(.secondary)
+            }
         }
     }
 
@@ -189,23 +215,30 @@ struct SignatureSettings: View {
         guard let old = saved else { return }
         let trimmed = name.trimmingCharacters(in: .whitespaces)
         let newName = trimmed != savedName && !trimmed.isEmpty ? trimmed : nil
+        let sending = prefs
         busy = true
         error = nil
         Task {
+            defer { busy = false }
             do {
-                try await store.savePreferences(prefs, was: old, name: newName, in: login)
+                try await store.savePreferences(sending, was: old, name: newName, in: login)
+                // The tab may have moved to another sign-in meanwhile.
+                guard (store.login(loginId) ?? store.logins.first)?.id == login.id else { return }
                 // What the server has now, which may include changes made meanwhile on the web.
-                let now = login.preferences ?? prefs
-                if now != prefs { editorVersion += 1 }
+                let now = login.preferences ?? sending
                 saved = now
-                prefs = now
+                let oldName = name
                 savedName = Self.mailbox(login)?.name ?? trimmed
-                name = savedName
+                // Keep what was typed while saving; it saves next.
+                if prefs == sending {
+                    if now != prefs { editorVersion += 1 }
+                    prefs = now
+                }
+                if oldName.trimmingCharacters(in: .whitespaces) == trimmed { name = savedName }
                 savedNote = true
             } catch {
-                self.error = error.localizedDescription
+                if (store.login(loginId) ?? store.logins.first)?.id == login.id { self.error = error.localizedDescription }
             }
-            busy = false
         }
     }
 }
