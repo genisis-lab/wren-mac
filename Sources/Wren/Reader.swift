@@ -637,8 +637,9 @@ private struct HTMLMessageBody: View {
     @AppStorage(ReaderTextSize.key) private var textSize = 1.0
     @AppStorage("darkAllMessages") private var darkAll = false
     @State private var height: CGFloat = 80
-    /// The Fonts & Colors settings as the page last used them.
-    @State private var fontSignature = WebFonts.signature
+    /// What Settings → Fonts & Colors adds to the page, as last used (see `WebFonts`).
+    @State private var fontCSS = WebFonts.css()
+    @State private var quoteCSS = WebFonts.quoteCSS
     /// Where Find's current match is, from the top of the message.
     @State private var matchY: CGFloat = 0
     @State private var showQuotes = false
@@ -662,8 +663,9 @@ private struct HTMLMessageBody: View {
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
-            let now = WebFonts.signature
-            if now != fontSignature { fontSignature = now }
+            let fonts = WebFonts.css(), quotes = WebFonts.quoteCSS
+            if fonts != fontCSS { fontCSS = fonts }
+            if quotes != quoteCSS { quoteCSS = quotes }
         }
         .alert("Check this link", isPresented: Binding(get: { suspect != nil }, set: { if !$0 { suspect = nil } }), presenting: suspect) { link in
             Button("Cancel", role: .cancel) {}
@@ -682,7 +684,7 @@ private struct HTMLMessageBody: View {
                 if let y { matchY = y }
                 find?.report(count, y != nil)
             },
-            look: look, showQuotes: showQuotes, styleSignature: fontSignature,
+            look: look, showQuotes: showQuotes, fontCSS: fontCSS, quoteCSS: quoteCSS,
             checkLink: { shows, url in suspect = SuspectLink(shows: shows, url: url) }
         )
         .frame(height: height)

@@ -22,6 +22,7 @@ enum SpellingCheck {
 }
 
 /// Settings → Composing → "Mark addresses not ending with": which addresses are outside the domain.
+@MainActor
 enum OutsideAddresses {
     /// The domain to compare with: the one set, or the first sign-in's own.
     static func domain(_ stored: String, logins: [Login]) -> String {
