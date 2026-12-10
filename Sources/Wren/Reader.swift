@@ -21,7 +21,7 @@ struct ReaderPane: View {
             await store.open(store.selectedThreads.count == 1 ? store.selectedThreads.first : nil)
         }
         .focusedSceneValue(\.printable, store.selectedThreads.count == 1 && !store.thread.isEmpty ? Printable(emails: store.thread) : nil)
-        .toolbar { actions }
+        .toolbar(id: "mail") { actions }
     }
 
     /// How many conversations are selected: after "Select all", every one the list finds.
@@ -36,12 +36,58 @@ struct ReaderPane: View {
         Task { await action(store, ids) }
     }
 
+    /// The reader's toolbar, grouped as in Mail (reply, file, move, mark, snooze), and customizable from View →
+    /// Customize Toolbar… or the toolbar's own menu. Each group sits in a ControlGroup, which macOS draws as one
+    /// capsule and folds into a menu when the window is narrow.
     @ToolbarContentBuilder
-    private var actions: some ToolbarContent {
+    private var actions: some CustomizableToolbarContent {
+        ToolbarItem(id: "respond") { RespondGroup(compose: compose) }
+        ToolbarItem(id: "file") { FileGroup(act: act) }
+        ToolbarItem(id: "move") { MoveButton(ids: store.selectedThreads) }
+        ToolbarItem(id: "mark") { MarkGroup(act: act) }
+        ToolbarItem(id: "snooze") { SnoozeButton() }
+        // Off until added from Customize Toolbar….
+        ToolbarItem(id: "read") { ReadButton(act: act) }
+            .defaultCustomization(.hidden)
+        ToolbarItem(id: "getMail") {
+            Button { Task { await store.refresh() } } label: { Label("Get New Mail", systemImage: "envelope.arrow.triangle.branch") }
+                .help("Get New Mail")
+        }
+        .defaultCustomization(.hidden)
+        // Last, so it sits by the search field at the toolbar's end.
+        ToolbarItem(id: "searchOptions") { SearchOptionsButton() }
+    }
+}
+
+/// Reply, Reply All and Forward.
+private struct RespondGroup: View {
+    let compose: (Draft?) -> Void
+    @Environment(MailStore.self) private var store
+
+    var body: some View {
+        ControlGroup {
+            Button { compose(store.replyDraft(all: false)) } label: { Label("Reply", systemImage: "arrowshape.turn.up.left") }
+                .help("Reply")
+            Button { compose(store.replyDraft(all: true)) } label: { Label("Reply All", systemImage: "arrowshape.turn.up.left.2") }
+                .help("Reply All")
+            Button { compose(store.forwardDraft()) } label: { Label("Forward", systemImage: "arrowshape.turn.up.right") }
+                .help("Forward")
+        } label: {
+            Label("Reply", systemImage: "arrowshape.turn.up.left")
+        }
+        .disabled(!store.canReply)
+    }
+}
+
+/// Archive (or Move to Inbox in Archive, Trash and Snoozed), Trash and Junk.
+private struct FileGroup: View {
+    let act: (@escaping (MailStore, Set<String>) async -> Void) -> Void
+    @Environment(MailStore.self) private var store
+
+    var body: some View {
         let role = store.currentRole ?? ""
         let none = store.selectedThreads.isEmpty
-        ToolbarItemGroup {
-            // In Archive, Trash and Snoozed the first button takes mail back to the Inbox instead.
+        ControlGroup {
             if store.canMoveToInbox {
                 Button { act { await $0.moveToInbox($1) } } label: { Label("Move to Inbox", systemImage: "tray.and.arrow.down") }
                     .help("Move to Inbox")
@@ -54,42 +100,107 @@ struct ReaderPane: View {
             Button { act { await $0.trash($1) } } label: { Label(store.deletesForever ? "Delete Forever" : "Trash", systemImage: "trash") }
                 .help(store.deletesForever ? "Delete Forever" : "Move to Trash")
                 .disabled(none || role == "scheduled")
-            Button { act { await $0.junk($1) } } label: { Label(role == "junk" ? "Not Junk" : "Junk", systemImage: role == "junk" ? "tray.and.arrow.up" : "xmark.bin") }
-                .help(role == "junk" ? "Not Junk" : "Move to Junk")
-                .disabled(none || ["drafts", "sent", "scheduled"].contains(role))
+            Button { act { await $0.junk($1) } } label: {
+                Label(role == "junk" ? "Not Junk" : "Junk", systemImage: role == "junk" ? "tray.and.arrow.up" : "xmark.bin")
+            }
+            .help(role == "junk" ? "Not Junk" : "Move to Junk")
+            .disabled(none || ["drafts", "sent", "scheduled"].contains(role))
+        } label: {
+            Label("Archive", systemImage: "archivebox")
         }
-        ToolbarItemGroup {
-            Button { compose(store.replyDraft(all: false)) } label: { Label("Reply", systemImage: "arrowshape.turn.up.left") }
-                .help("Reply")
-                .disabled(!store.canReply)
-            Button { compose(store.replyDraft(all: true)) } label: { Label("Reply All", systemImage: "arrowshape.turn.up.left.2") }
-                .help("Reply All")
-                .disabled(!store.canReply)
-            Button { compose(store.forwardDraft()) } label: { Label("Forward", systemImage: "arrowshape.turn.up.right") }
-                .help("Forward")
-                .disabled(!store.canReply)
-        }
-        ToolbarItemGroup {
-            let starred = store.selectionIsStarred
+    }
+}
+
+/// Star and Important.
+private struct MarkGroup: View {
+    let act: (@escaping (MailStore, Set<String>) async -> Void) -> Void
+    @Environment(MailStore.self) private var store
+
+    var body: some View {
+        let starred = store.selectionIsStarred
+        let important = store.selectionIsImportant
+        ControlGroup {
             Button { act { await $0.toggleStar($1) } } label: { Label(starred ? "Remove Star" : "Add Star", systemImage: starred ? "star.slash" : "star") }
                 .help(starred ? "Remove Star" : "Add Star")
-                .disabled(none)
-            let important = store.selectionIsImportant
             Button { act { await $0.toggleImportant($1) } } label: {
                 Label(important ? "Mark as Not Important" : "Mark as Important", systemImage: important ? "flag.slash" : "flag")
             }
             .help(important ? "Mark as Not Important" : "Mark as Important")
-            .disabled(none)
-            Menu {
-                SnoozeChoices(store: store, ids: store.selectedThreads)
-            } label: {
-                Label("Snooze", systemImage: "moon.zzz")
-            }
-            .help("Snooze")
-            .disabled(none || !store.canSnooze(store.selectedThreads))
+        } label: {
+            Label("Star", systemImage: "star")
         }
-        // Last, so it sits by the search field at the toolbar's end.
-        ToolbarItem { SearchOptionsButton() }
+        .disabled(store.selectedThreads.isEmpty)
+    }
+}
+
+private struct SnoozeButton: View {
+    @Environment(MailStore.self) private var store
+
+    var body: some View {
+        Menu {
+            SnoozeChoices(store: store, ids: store.selectedThreads)
+        } label: {
+            Label("Snooze", systemImage: "moon.zzz")
+        }
+        .help("Snooze")
+        .disabled(store.selectedThreads.isEmpty || !store.canSnooze(store.selectedThreads))
+    }
+}
+
+/// Mark as Read or Unread, whichever the selection isn't all of yet.
+private struct ReadButton: View {
+    let act: (@escaping (MailStore, Set<String>) async -> Void) -> Void
+    @Environment(MailStore.self) private var store
+
+    var body: some View {
+        let unread = store.selectionHasUnread
+        Button { act { await $0.setRead($1, unread) } } label: {
+            Label(unread ? "Mark as Read" : "Mark as Unread", systemImage: unread ? "envelope.open" : "envelope.badge")
+        }
+        .help(unread ? "Mark as Read" : "Mark as Unread")
+        .disabled(store.selectedThreads.isEmpty)
+    }
+}
+
+/// Move to: the folders the conversations can go to, then the account's labels, as Mail's Move button.
+struct MoveButton: View {
+    let ids: Set<String>
+    @Environment(MailStore.self) private var store
+
+    var body: some View {
+        Menu {
+            MoveMenuItems(ids: ids)
+        } label: {
+            Label("Move to", systemImage: "folder")
+        }
+        .help("Move to")
+        .disabled(ids.isEmpty || (store.moveTargets.isEmpty && !store.offersMoveToInbox))
+    }
+}
+
+/// The folders and labels of Move to, shared by the toolbar's Move button.
+struct MoveMenuItems: View {
+    let ids: Set<String>
+    @Environment(MailStore.self) private var store
+
+    var body: some View {
+        if store.offersMoveToInbox && !store.moveTargets.contains("inbox") {
+            Button("Inbox") { Task { await store.moveToInbox(ids) } }
+        }
+        ForEach(store.moveTargets, id: \.self) { target in
+            Button(MailStore.folderName(target)) { Task { await store.move(ids, toFolder: target) } }
+        }
+        if let ref = store.selectedMailbox, ref != .allInboxes, !store.labels(in: ref).isEmpty {
+            Divider()
+            Section("Labels") {
+                ForEach(store.labels(in: ref)) { label in
+                    Toggle(label.name, isOn: Binding(
+                        get: { store.hasLabel(label, ids) },
+                        set: { on in Task { await store.setLabel(label, on, for: ids) } }
+                    ))
+                }
+            }
+        }
     }
 }
 

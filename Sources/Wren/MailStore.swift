@@ -1173,6 +1173,9 @@ final class MailStore {
         await move(ids, to: "inbox", actionName: "Move to Inbox")
     }
 
+    /// The folder last chosen in Move to, for Message → Move Again.
+    var lastMoveFolder: String?
+
     /// The folders conversations can be moved to from Move to: Inbox, Archive, Junk and Trash, less the one they're in.
     /// Drafts and Sent keep their own (Trash only); mail in Scheduled isn't moved, only stopped.
     var moveTargets: [String] {
@@ -1197,8 +1200,9 @@ final class MailStore {
         }
     }
 
-    /// To a folder chosen in Move to.
+    /// To a folder chosen in Move to. Message → Move Again repeats the last one.
     func move(_ ids: Set<String>, toFolder role: String) async {
+        lastMoveFolder = role
         if role == "trash" { return await trash(ids) }
         await move(ids, to: role, actionName: "Move to \(Self.folderName(role))")
     }
@@ -1380,6 +1384,11 @@ final class MailStore {
     var selectionIsStarred: Bool {
         let rows = conversations.filter { selectedThreads.contains($0.id) }
         return !rows.isEmpty && rows.allSatisfy { isStarred($0) }
+    }
+
+    /// Whether any selected conversation has unread mail (so the toolbar's read button reads Mark as Read).
+    var selectionHasUnread: Bool {
+        conversations.contains { selectedThreads.contains($0.id) && isUnread($0) }
     }
 
     /// Whether every selected conversation is important (so Mark as Important reads Mark as Not Important).

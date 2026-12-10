@@ -17,6 +17,9 @@ struct WrenApp: App {
         }
         .defaultSize(width: 1100, height: 700)
         .commands {
+            // View → Show/Hide Sidebar, Hide Toolbar and Customize Toolbar…, as in Mail.
+            SidebarCommands()
+            ToolbarCommands()
             MailCommands(store: store)
             UpdateCommands(updates: updates)
         }
@@ -260,6 +263,11 @@ struct MailCommands: Commands {
                 }
             }
             .disabled(selection.isEmpty || store.moveTargets.isEmpty)
+            Button(store.lastMoveFolder.map { "Move Again to \(MailStore.folderName($0))" } ?? "Move Again") {
+                if let folder = store.lastMoveFolder { act { await $0.move($1, toFolder: folder) } }
+            }
+            .keyboardShortcut("m", modifiers: [.command, .control])
+            .disabled(selection.isEmpty || !store.moveTargets.contains(store.lastMoveFolder ?? ""))
             Button(store.deletesForever ? "Delete Forever…" : "Move to Trash") { act { await $0.trash($1) } }
                 .keyboardShortcut(.delete, modifiers: .command)
                 .disabled(selection.isEmpty || store.selectedView == .scheduled)
