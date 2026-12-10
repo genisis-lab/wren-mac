@@ -141,6 +141,9 @@ enum AppFonts {
         return Font.custom(family, size: points).weight(weight)
     }
 
+    /// Everything a plain text message's look depends on, to tell when to draw it again.
+    static var plainSignature: String { WebFonts.signature + "|\(plainTextFixed)" }
+
     /// Whether a plain text message is shown in the fixed-width font.
     static var plainTextFixed: Bool { UserDefaults.standard.object(forKey: "plainTextFixedWidth") as? Bool ?? false }
 
@@ -196,11 +199,14 @@ enum QuoteColors {
     /// Colours the quoted lines of a plain text message by how deep they are quoted.
     static func color(_ text: inout AttributedString, from source: String) {
         guard enabled else { return }
-        source.enumerateSubstrings(in: source.startIndex..., options: .byLines) { line, range, _, _ in
-            guard let line else { return }
-            let level = depth(of: Substring(line))
-            guard level > 0, let target = Range(NSRange(range, in: source), in: text) else { return }
-            text[target][AttributeScopes.SwiftUIAttributes.ForegroundColorAttribute.self] = Color(fontHex: hex(level: level))
+        var start = source.startIndex
+        while start < source.endIndex {
+            let end = source[start...].firstIndex(where: \.isNewline) ?? source.endIndex
+            let level = depth(of: source[start..<end])
+            if level > 0, let target = Range(NSRange(start..<end, in: source), in: text) {
+                text[target][AttributeScopes.SwiftUIAttributes.ForegroundColorAttribute.self] = Color(fontHex: hex(level: level))
+            }
+            start = end < source.endIndex ? source.index(after: end) : end
         }
     }
 }

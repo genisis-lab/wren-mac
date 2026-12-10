@@ -708,11 +708,11 @@ private struct PlainMessageBody: View {
     @Environment(\.find) private var find
     @AppStorage(ReaderTextSize.key) private var textSize = 1.0
     @State private var showQuotes = false
-    /// Bumped when a setting changes, so the font and quote colours are read again.
-    @State private var settingsTick = 0
+    /// The Fonts & Colors settings as last drawn, so a change draws the message again.
+    @State private var fontSignature = AppFonts.plainSignature
 
     var body: some View {
-        let _ = settingsTick
+        let _ = fontSignature
         let trimmed = Quotes.trimmed(email.text)
         // Find looks through all of it, so the quotes show while it does.
         let text = (showQuotes || find != nil) ? email.text : (trimmed ?? email.text)
@@ -731,7 +731,10 @@ private struct PlainMessageBody: View {
                 }
             if trimmed != nil { TrimmedToggle(shown: $showQuotes) }
         }
-        .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in settingsTick &+= 1 }
+        .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
+            let now = AppFonts.plainSignature
+            if now != fontSignature { fontSignature = now }
+        }
         // Find scrolls here: the top of the message holding the current match.
         .overlay(alignment: .topLeading) {
             if find?.current != nil {
