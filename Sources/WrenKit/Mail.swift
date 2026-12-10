@@ -58,8 +58,8 @@ extension JMAPClient {
     /// how many there are in all. With `unreadOnly`, just the conversations with unread mail there; with `keyword`,
     /// just the ones with mail that has it (a view: Starred, Important).
     /// With `mailbox` nil, every mailbox but the ones in `excluding` (searching all mail, leaving out Trash and Junk).
-    public func conversations(account: String, mailbox: String?, excluding: [String] = [], keyword: String? = nil, search: JSON? = nil, unreadOnly: Bool = false, category: String? = nil, nudged: Bool = false, limit: Int) async throws -> (list: [Conversation], total: Int) {
-        let filter = Self.listFilter(mailbox: mailbox, excluding: excluding, keyword: keyword, unreadOnly: unreadOnly, search: search, category: category, nudged: nudged)
+    public func conversations(account: String, mailbox: String?, excluding: [String] = [], keyword: String? = nil, search: JSON? = nil, unreadOnly: Bool = false, category: String? = nil, nudged: Bool = false, extra: [JSON] = [], sort: JSON = [["property": "receivedAt", "isAscending": false]], limit: Int) async throws -> (list: [Conversation], total: Int) {
+        let filter = Self.listFilter(mailbox: mailbox, excluding: excluding, keyword: keyword, unreadOnly: unreadOnly, search: search, category: category, nudged: nudged, extra: extra)
         let a = JSON.string(account)
         // When snoozed mail comes back, from a server with the snooze extension (naming a property a server
         // doesn't know fails the request).
@@ -68,7 +68,7 @@ extension JMAPClient {
         let properties = (listProperties.array ?? []) + (snooze ? ["snoozed"] : []) + Feature.listProperties(wren).map(JSON.string)
         var calls: [(String, JSON)] = [
             ("Email/query", [
-                "accountId": a, "filter": filter, "sort": [["property": "receivedAt", "isAscending": false]],
+                "accountId": a, "filter": filter, "sort": sort,
                 "collapseThreads": true, "limit": .number(Double(limit)), "calculateTotal": true,
             ]),
             ("Email/get", ["accountId": a, "#ids": ["resultOf": "0", "name": "Email/query", "path": "/ids"], "properties": .array(properties)]),
@@ -110,7 +110,7 @@ extension JMAPClient {
     /// `SearchQuery`'s filter), when asked. That's at most four parameters besides the search's (Wren takes 90).
     /// Mail is left out with NOT inMailbox, not inMailboxOtherThan: on Wren a label is a mailbox too, so that would
     /// still match labelled mail in Trash and Spam.
-    public static func listFilter(mailbox: String?, excluding: [String] = [], keyword: String? = nil, unreadOnly: Bool = false, search: JSON? = nil, category: String? = nil, nudged: Bool = false) -> JSON {
+    public static func listFilter(mailbox: String?, excluding: [String] = [], keyword: String? = nil, unreadOnly: Bool = false, search: JSON? = nil, category: String? = nil, nudged: Bool = false, extra: [JSON] = []) -> JSON {
         var condition: [String: JSON] = [:]
         if let mailbox { condition["inMailbox"] = .string(mailbox) }
         if let category { condition["category"] = .string(category) }
@@ -132,6 +132,8 @@ extension JMAPClient {
             let outside: [JSON] = excluding.map { id in JSON.object(["inMailbox": .string(id)]) }
             rest.append(["operator": "NOT", "conditions": .array(outside)])
         }
+        // Conditions the list adds (a filter menu's Starred, Sent to Me, Has Attachments) join as their own.
+        rest += extra
         var own: [JSON] = condition.isEmpty ? [] : [.object(condition)]
         if withNudged {
             var back: [String: JSON] = ["nudged": true]

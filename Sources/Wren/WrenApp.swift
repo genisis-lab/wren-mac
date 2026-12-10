@@ -21,6 +21,7 @@ struct WrenApp: App {
             SidebarCommands()
             ToolbarCommands()
             MailCommands(store: store)
+            ListViewCommands(store: store)
             FormatCommands()
             UpdateCommands(updates: updates)
         }
