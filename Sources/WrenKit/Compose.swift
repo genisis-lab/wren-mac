@@ -219,6 +219,23 @@ public struct Draft: Codable, Hashable, Sendable, Identifiable {
         return d
     }
 
+    /// Forwarding a message as an attachment: an empty message (your signature only) carrying the original as a .eml
+    /// (message/rfc822), attached by its existing blob, so nothing is downloaded or uploaded.
+    public static func forwardAttached(_ email: Email, account: String, identities: [Identity], signature: Bool = true, defaultFrom: String? = nil) -> Draft? {
+        guard let blobId = email.blobId else { return nil }
+        let identity = Identity.best(for: email, among: identities, defaultFrom: defaultFrom)
+        var d = Draft(accountId: account, identityId: identity?.id)
+        d.subject = prefixed("Fwd:", email.subject)
+        let sigIdentity = signature ? identity : nil
+        d.body = signatureBlock(sigIdentity)
+        let signatureMarkup = signatureHTML(sigIdentity)
+        d.html = signatureMarkup.isEmpty ? nil : signatureMarkup
+        var name = (email.subject ?? "").replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-").trimmingCharacters(in: .whitespacesAndNewlines)
+        if name.isEmpty { name = "Message" }
+        d.files = [File(blobId: blobId, name: name + ".eml", type: "message/rfc822", size: 0)]
+        return d
+    }
+
     /// Opening a saved draft to keep writing it.
     public static func editing(_ email: Email, account: String, identities: [Identity]) -> Draft {
         var d = Draft(accountId: account, identityId: Identity.best(for: email, among: identities)?.id)

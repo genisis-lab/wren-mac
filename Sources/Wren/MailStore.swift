@@ -1775,6 +1775,16 @@ final class MailStore {
         return encrypted(email) { email in draft(in: place ?? threadPlace) { .forward(email, account: $0, identities: $1, signature: signature, defaultFrom: defaultFrom(place ?? threadPlace)) } }
     }
 
+    /// A forward carrying the message as an attached .eml, for the message the menu or the hover bar names.
+    func forwardAttachedDraft(of email: Email? = nil, in place: MailboxRef? = nil) -> Draft? {
+        guard let email = email ?? replyTarget, email.blobId != nil else { return nil }
+        let signature = signsReplies(place ?? threadPlace)
+        let from = defaultFrom(place ?? threadPlace)
+        return draft(in: place ?? threadPlace) { account, identities in
+            Draft.forwardAttached(email, account: account, identities: identities, signature: signature, defaultFrom: from) ?? Draft(accountId: account)
+        }
+    }
+
     /// Answering encrypted mail: quoted as it was decrypted (when it was), and encrypted again by default.
     /// shortcut: files inside an encrypted message aren't forwarded; upload them along if people ask.
     private func encrypted(_ email: Email, _ make: (Email) -> Draft?) -> Draft? {
