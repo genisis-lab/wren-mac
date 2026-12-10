@@ -8,6 +8,7 @@ struct SettingsView: View {
     @Environment(MailStore.self) private var store
 
     var body: some View {
+        // Mail's order: General, Accounts, Junk, Viewing, Composing, Signatures, Rules, then Wren's own.
         TabView(selection: $tab) {
             GeneralSettings()
                 .tabItem { Label("General", systemImage: "gearshape") }
@@ -15,6 +16,12 @@ struct SettingsView: View {
             AccountSettings()
                 .tabItem { Label("Accounts", systemImage: "person.crop.circle") }
                 .tag("account")
+            ViewingSettings()
+                .tabItem { Label("Viewing", systemImage: "eyeglasses") }
+                .tag("viewing")
+            ComposingSettings()
+                .tabItem { Label("Composing", systemImage: "square.and.pencil") }
+                .tag("composing")
             SignatureSettings()
                 .tabItem { Label("Signatures", systemImage: "signature") }
                 .tag("signatures")
@@ -23,7 +30,7 @@ struct SettingsView: View {
                 .tag("replies")
             if !store.filterLogins.isEmpty {
                 FiltersSettings()
-                    .tabItem { Label("Filters", systemImage: "line.3.horizontal.decrease.circle") }
+                    .tabItem { Label("Rules", systemImage: "line.3.horizontal.decrease.circle") }
                     .tag("filters")
             }
             if !store.aliasLogins.isEmpty {
@@ -34,27 +41,21 @@ struct SettingsView: View {
             OutOfOfficeSettings()
                 .tabItem { Label("Out of Office", systemImage: "airplane") }
                 .tag("vacation")
-            ViewingSettings()
-                .tabItem { Label("Viewing", systemImage: "eye") }
-                .tag("viewing")
             EncryptionSettings()
                 .tabItem { Label("Encryption", systemImage: "lock") }
                 .tag("encryption")
         }
         // Wide enough for every tab's button, so none hides behind the toolbar's ».
-        .frame(width: 660)
+        .frame(width: 780)
     }
 }
 
 struct GeneralSettings: View {
     @Environment(MailStore.self) private var store
     @State private var current = GeneralSettings.defaultApp
-    @AppStorage("warnBeforeSending") private var warnBeforeSending = true
     @AppStorage("notifyNewMail") private var notifyNewMail = true
     @AppStorage("notificationSound") private var notificationSound = true
     @AppStorage("keyboardShortcuts") private var keyboardShortcuts = true
-    /// The sign-in new messages are from while All Inboxes is shown ("" for the first).
-    @AppStorage("defaultLogin") private var defaultLogin = ""
     private let updates = Updates.shared
 
     /// The app that opens mailto: links now.
@@ -79,22 +80,6 @@ struct GeneralSettings: View {
             Text("Email links in other apps and on the web open a new message in your default email app.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
-            Section("Writing") {
-                UndoSendPicker()
-                Toggle("Ask before sending without a subject, or without an attachment you mention", isOn: $warnBeforeSending)
-                if store.logins.count > 1 {
-                    Picker("Default Account for New Messages", selection: Binding(
-                        get: { store.login(defaultLogin)?.id ?? store.logins.first?.id ?? "" },
-                        set: { defaultLogin = $0 }
-                    )) {
-                        ForEach(store.logins) { Text($0.username).tag($0.id) }
-                    }
-                    Text("When you’re looking at All Inboxes. In one account’s mailboxes, new messages are from that account.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            SyncedSwitches()
             Section("Notifications") {
                 Toggle("Show a notification when new mail arrives", isOn: $notifyNewMail)
                 Toggle("Play a sound", isOn: $notificationSound)
@@ -319,6 +304,7 @@ struct ViewingSettings: View {
 
     var body: some View {
         Form {
+            SyncedSwitches()
             Picker("Message text size", selection: Binding(
                 get: { ReaderTextSize.sizes.min { abs($0 - textSize) < abs($1 - textSize) } ?? 1 },
                 set: { textSize = $0 }
