@@ -96,6 +96,12 @@ final class MailViewTests: XCTestCase {
         // A mailbox is just that mailbox.
         XCTAssertEqual(JMAPClient.listFilter(mailbox: "inbox", excluding: ["trash"], unreadOnly: true), ["inMailbox": "inbox", "notKeyword": "$seen"])
         XCTAssertEqual(JMAPClient.listFilter(mailbox: nil), [:])
+        // A filter menu's conditions join the list's own, even on the same property.
+        XCTAssertEqual(
+            JMAPClient.listFilter(mailbox: "inbox", keyword: "$flagged", extra: [["hasKeyword": "$flagged"], ["hasAttachment": true]]),
+            ["operator": "AND", "conditions": [["inMailbox": "inbox", "hasKeyword": "$flagged"], ["hasKeyword": "$flagged"], ["hasAttachment": true]]]
+        )
+        XCTAssertEqual(JMAPClient.listFilter(mailbox: nil, extra: [["hasAttachment": true]]), ["hasAttachment": true])
     }
 
     // MARK: Whole conversations

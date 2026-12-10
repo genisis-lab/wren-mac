@@ -21,6 +21,7 @@ struct WrenApp: App {
             SidebarCommands()
             ToolbarCommands()
             MailCommands(store: store)
+            ListViewCommands(store: store)
             UpdateCommands(updates: updates)
         }
         // Links and files are the app delegate's: SwiftUI would otherwise rebuild this window for each one.

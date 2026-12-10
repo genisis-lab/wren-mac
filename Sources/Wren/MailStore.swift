@@ -154,8 +154,10 @@ final class MailStore {
     private(set) var selectingAll = false
     /// "Delete Forever" was asked for every conversation the list finds, not only the loaded ones.
     private(set) var deletingAll = false
-    /// Only conversations with unread mail (until another mailbox is chosen).
-    private(set) var unreadOnly = false
+    /// The one condition the list is narrowed to (until another mailbox is chosen).
+    private(set) var listFilter = ListFilter.none
+    /// Only conversations with unread mail.
+    var unreadOnly: Bool { listFilter == .unread }
     /// The Inbox tab shown while the Inbox has tabs (see MailStore+InboxTabs); kept for the session.
     var inboxTab = InboxTab.primary
     /// How many conversations each tab has unread, as of the last load.
@@ -697,7 +699,7 @@ final class MailStore {
         total = 0
         limit = 50
         rowPlaces = [:]
-        unreadOnly = false
+        listFilter = .none
         if let ref = selectedMailbox, ref != .allInboxes, inboxFilter(for: ref).category == nil, let cached = login(ref.login)?.cache.list(account: ref.account, mailbox: ref.mailbox) {
             conversations = withQueued(cached.conversations, in: ref)
             total = cached.total
@@ -719,10 +721,46 @@ final class MailStore {
 
     /// Show only unread mail, or everything again.
     func toggleUnreadOnly() async {
-        unreadOnly.toggle()
+        await setListFilter(listFilter == .unread ? .none : .unread)
+    }
+
+    /// Narrow the list to unread, starred, sent to me or with attachments mail, or show everything again.
+    func setListFilter(_ filter: ListFilter) async {
+        guard filter != listFilter else { return }
+        listFilter = filter
         selectingAll = false
         limit = 50
         await loadList()
+    }
+
+    /// Sort the list by another property, or the other way round (kept in the preferences the View menu shows).
+    func setListSort(_ sort: ListSort, newestFirst: Bool) async {
+        UserDefaults.standard.set(sort.rawValue, forKey: ListPrefs.sortKey)
+        UserDefaults.standard.set(newestFirst, forKey: ListPrefs.newestFirstKey)
+        selectingAll = false
+        limit = 50
+        listEpoch += 1
+        await loadList()
+    }
+
+    /// Whether `a` comes before `b` in the list's sort, for rows that come from more than one query. Mail's size
+    /// isn't loaded with a row, so a list sorted by it merges by date.
+    private func comesBefore(_ a: Conversation, _ b: Conversation, by sort: ListSort, newestFirst: Bool) -> Bool {
+        func name(_ c: Conversation) -> String { (c.email.from?.first?.displayName ?? "").lowercased() }
+        func date(_ c: Conversation) -> Date { c.email.receivedAt ?? .distantPast }
+        switch sort {
+        case .from where name(a) != name(b):
+            return newestFirst ? name(a) > name(b) : name(a) < name(b)
+        case .subject where (a.email.subject ?? "").lowercased() != (b.email.subject ?? "").lowercased():
+            let x = (a.email.subject ?? "").lowercased()
+            let y = (b.email.subject ?? "").lowercased()
+            return newestFirst ? x > y : x < y
+        case .date, .size:
+            if date(a) != date(b) { return newestFirst ? date(a) > date(b) : date(a) < date(b) }
+            return false
+        default:
+            return date(a) > date(b)
+        }
     }
 
     func loadList() async {
@@ -730,6 +768,10 @@ final class MailStore {
         listGeneration += 1
         let generation = listGeneration
         let unreadOnly = self.unreadOnly
+        let filter = listFilter
+        let sort = ListPrefs.sort
+        let newestFirst = ListPrefs.newestFirst
+        let defaultOrder = sort == .date && newestFirst
         isLoading = true
         defer { if generation == listGeneration { isLoading = false } }
         var rows: [(conversation: Conversation, place: MailboxRef)] = []
@@ -759,21 +801,22 @@ final class MailStore {
             do {
                 let page = try await login.client.conversations(
                     account: query.account, mailbox: query.place?.mailbox, excluding: query.excluding, keyword: query.keyword,
-                    search: query.search, unreadOnly: unreadOnly, category: query.category, nudged: query.nudged, limit: limit
+                    search: query.search, unreadOnly: unreadOnly, category: query.category, nudged: query.nudged,
+                    extra: filter.conditions(addresses: ownAddresses(query)), sort: sort.comparators(newestFirst: newestFirst), limit: limit
                 )
                 guard self.login(login.id) === login else { continue }
                 // Searching all mail and in a view, each row lives in the folder its message is in.
                 rows += page.list.map { ($0, query.place ?? folderPlace(of: $0.email, login: login, account: query.account)) }
                 total += page.total
                 loaded = true
-                if let place = query.place, !searching, !unreadOnly, query.category == nil {
+                if let place = query.place, !searching, filter == .none, defaultOrder, query.category == nil {
                     login.cache.saveList(.init(conversations: page.list, total: page.total), account: place.account, mailbox: place.mailbox)
                     Spotlight.index(page.list, in: place)
                 }
             } catch {
                 login.problem = error.localizedDescription
                 // Offline: the list from last time.
-                if let place = query.place, !searching, !unreadOnly, query.category == nil, let cached = login.cache.list(account: place.account, mailbox: place.mailbox) {
+                if let place = query.place, !searching, filter == .none, query.category == nil, let cached = login.cache.list(account: place.account, mailbox: place.mailbox) {
                     rows += withQueued(cached.conversations, in: place).map { ($0, place) }
                     total += cached.total
                     loaded = true
@@ -783,17 +826,17 @@ final class MailStore {
         // A newer load (another mailbox, a longer search) has started since, or nothing could be loaded at all.
         guard generation == listGeneration, loaded else { return }
         if ref == .allInboxes || everywhere {
-            rows.sort { ($0.conversation.email.receivedAt ?? .distantPast) > ($1.conversation.email.receivedAt ?? .distantPast) }
+            rows.sort { comesBefore($0.conversation, $1.conversation, by: sort, newestFirst: newestFirst) }
         }
         rows = Array(rows.prefix(limit))
-        if unreadOnly {
+        if filter == .unread {
             // What's selected stays in the list once reading it has marked it read, as in Mail.
             let listed = Set(rows.map(\.conversation.id))
             let kept = conversations.filter { selectedThreads.contains($0.id) && !listed.contains($0.id) }
             for row in kept {
                 if let place = place(of: row.id) { rows.append((row, place)) }
             }
-            if !kept.isEmpty { rows.sort { ($0.conversation.email.receivedAt ?? .distantPast) > ($1.conversation.email.receivedAt ?? .distantPast) } }
+            if !kept.isEmpty { rows.sort { comesBefore($0.conversation, $1.conversation, by: sort, newestFirst: newestFirst) } }
         }
         // Rows arriving in an empty list: nothing on screen to keep in place.
         if conversations.isEmpty, !rows.isEmpty { listEpoch += 1 }
@@ -823,9 +866,14 @@ final class MailStore {
         var category: String?
         var nudged = false
 
-        func filter(unreadOnly: Bool) -> JSON {
-            JMAPClient.listFilter(mailbox: place?.mailbox, excluding: excluding, keyword: keyword, unreadOnly: unreadOnly, search: search, category: category, nudged: nudged)
+        func filter(unreadOnly: Bool, extra: [JSON] = []) -> JSON {
+            JMAPClient.listFilter(mailbox: place?.mailbox, excluding: excluding, keyword: keyword, unreadOnly: unreadOnly, search: search, category: category, nudged: nudged, extra: extra)
         }
+    }
+
+    /// The addresses of an account's own identities (for the Sent to Me filter).
+    private func ownAddresses(_ query: ListQuery) -> [String] {
+        (query.login.identities[query.account] ?? []).map(\.email)
     }
 
     /// The list's queries, one for each account it shows (none for Scheduled, which isn't a search). The search is
@@ -1640,11 +1688,13 @@ final class MailStore {
         var mailbox: MailboxRef?
         var search: String
         var scope: SearchScope
-        var unreadOnly: Bool
+        var filter: ListFilter
+        var sort: String
+        var newestFirst: Bool
         var tab: InboxTab?
     }
 
-    private var listKey: ListKey { ListKey(mailbox: selectedMailbox, search: search, scope: searchScope, unreadOnly: unreadOnly, tab: shownInboxTab) }
+    private var listKey: ListKey { ListKey(mailbox: selectedMailbox, search: search, scope: searchScope, filter: listFilter, sort: ListPrefs.sort.rawValue, newestFirst: ListPrefs.newestFirst, tab: shownInboxTab) }
 
     /// Make a change to every conversation the list finds, not only the loaded ones ("Select all"), on the server:
     /// account by account (only `only`'s, when given), in rounds of 500 messages found by the list's own filter, never
@@ -1653,6 +1703,7 @@ final class MailStore {
         guard let ref = selectedMailbox else { return }
         let whole = wholeConversations
         let unreadOnly = self.unreadOnly
+        let listFilter = self.listFilter
         let queries = listQueries(ref).filter { query in
             let place = MailboxRef(login: query.login.id, account: query.account, mailbox: "")
             if let only, only.login != place.login || only.account != place.account { return false }
@@ -1664,7 +1715,7 @@ final class MailStore {
         for query in queries {
             let place = MailboxRef(login: query.login.id, account: query.account, mailbox: "")
             do {
-                let filter = query.filter(unreadOnly: unreadOnly)
+                let filter = query.filter(unreadOnly: unreadOnly, extra: listFilter.conditions(addresses: ownAddresses(query)))
                 try await query.login.client.changeAll(change, matching: filter, roles: roles(in: place), whole: whole, account: query.account)
             } catch {
                 alert = error.localizedDescription
