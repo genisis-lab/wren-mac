@@ -149,7 +149,9 @@ mail apps have to be turned on in Wren (Admin → Settings & policies → Securi
 
 ## Building
 
-You need macOS 14 (Sonoma) or later and Xcode 16 or later.
+You need macOS 14 (Sonoma) or later, Xcode 16 or later, and [Rust](https://rustup.rs): part of the
+mail engine is in Rust (`engine/`, see [docs/rust-engine.md](docs/rust-engine.md)), and Xcode and
+`bundle.sh` build it with `scripts/build-engine.sh`.
 
 **To try it:** open `Wren.xcodeproj` in Xcode, pick the **Wren** scheme and **My Mac**, and
 press ⌘R.
@@ -225,18 +227,24 @@ key before publishing. It uses the Sparkle version pinned by the Xcode project.
 ## Tests
 
 The mail engine (`Sources/WrenKit`: the JMAP client, models and compose helpers) uses only
-Foundation, so its tests run on macOS and Linux:
+Foundation and its Rust part (`engine/`), so its tests run on macOS and Linux. Build the Rust part
+first, and tell the linker where it is:
 
 ```sh
-swift test
+cargo test --manifest-path engine/Cargo.toml
+scripts/build-engine.sh
+swift test -Xlinker -L"$PWD/engine/build"
 ```
+
+After changing what the Rust part shares with Swift (anything marked `#[uniffi::export]`), run
+`scripts/build-engine.sh --bindings` to write its Swift bindings again, and commit them.
 
 `LiveServerTests` also runs everything the app does against a real Wren server, when you
 give it one with mail in its inbox. Use a test server (such as Wren run locally from its own
 repo): it sends, snoozes and deletes.
 
 ```sh
-WREN_SERVER=http://localhost:8787 WREN_USER=you@example.com WREN_APP_PASSWORD=wren_… swift test
+WREN_SERVER=http://localhost:8787 WREN_USER=you@example.com WREN_APP_PASSWORD=wren_… swift test -Xlinker -L"$PWD/engine/build"
 ```
 
 ## Screenshots

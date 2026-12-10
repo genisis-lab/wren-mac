@@ -38,9 +38,17 @@ targets:
       - package: Sparkle
       - target: WrenWidget
       - target: WrenShare
+    # WrenKit's Rust part (engine/, docs/rust-engine.md), built before the app links it.
+    preBuildScripts:
+      - name: Build the Rust engine
+        script: '"$SRCROOT/scripts/build-engine.sh"'
+        basedOnDependencyAnalysis: false
     settings:
       base:
         PRODUCT_NAME: Wren
+        LIBRARY_SEARCH_PATHS: $(inherited) $(PROJECT_DIR)/engine/build
+        # The script writes engine/target and engine/build.
+        ENABLE_USER_SCRIPT_SANDBOXING: NO
         PRODUCT_BUNDLE_IDENTIFIER: io.github.genisis-lab.wren
         INFOPLIST_FILE: Info.plist
         CODE_SIGN_ENTITLEMENTS: Wren.entitlements

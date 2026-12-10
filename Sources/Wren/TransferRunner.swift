@@ -79,8 +79,11 @@ final class TransferRunner {
 
     /// Where a file's messages are, read without loading the whole file.
     nonisolated private static func open(_ url: URL) -> MboxFile? {
-        guard let data = try? Data(contentsOf: mboxFile(url), options: .mappedIfSafe) else { return nil }
-        return MboxFile(data: data, ranges: Mbox.ranges(in: data))
+        let file = mboxFile(url)
+        // The messages are read through the mapped Data; Rust finds where they are in the file itself, so the file
+        // doesn't have to be copied across.
+        guard let data = try? Data(contentsOf: file, options: .mappedIfSafe), let ranges = try? Mbox.ranges(ofFile: file) else { return nil }
+        return MboxFile(data: data, ranges: ranges)
     }
 
     /// The next batch: up to 50 messages, and not much over 32 MB unless one message is bigger.

@@ -1,0 +1,4 @@
+module wren_engineFFI {
+    header "wren_engineFFI.h"
+    export *
+}

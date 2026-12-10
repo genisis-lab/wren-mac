@@ -19,7 +19,11 @@ jobs:
         run: |
           xcodebuild -version
           python3 -c 'import http.server, threading'
-          swift build --build-tests 2>&1 | tee engine.log
+          # The Rust part first: its own tests, then the library WrenKit links, with bindings that must be current.
+          cargo test --manifest-path engine/Cargo.toml
+          scripts/build-engine.sh --bindings
+          git diff --exit-code -- Sources/WrenEngine Sources/wren_engineFFI
+          swift build --build-tests -Xlinker -L"$PWD/engine/build" 2>&1 | tee engine.log
           swift test --skip-build
       - uses: actions/setup-node@v4
         with:

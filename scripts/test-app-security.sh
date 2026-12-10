@@ -15,8 +15,14 @@ for attempt in {1..300}; do
   sleep 0.1
 done
 test -s "$build_dir/ports.json"
+# WrenKit's Rust part (engine/) and its Swift bindings first.
+scripts/build-engine.sh
+ffi=Sources/wren_engineFFI/include
+swiftc -target "$swift_target" -emit-library -emit-module -module-name WrenEngine Sources/WrenEngine/*.swift -I "$ffi" \
+  -L engine/build -lwren_engine -emit-module-path "$build_dir/WrenEngine.swiftmodule" -o "$build_dir/libWrenEngine.dylib"
 swiftc -target "$swift_target" -emit-library -emit-module -module-name WrenKit Sources/WrenKit/*.swift \
+  -I "$build_dir" -I "$ffi" -L "$build_dir" -lWrenEngine -Xlinker -rpath -Xlinker "$build_dir" \
   -emit-module-path "$build_dir/WrenKit.swiftmodule" -o "$build_dir/libWrenKit.dylib"
-swiftc -target "$swift_target" -I "$build_dir" -L "$build_dir" -lWrenKit -Xlinker -rpath -Xlinker "$build_dir" \
+swiftc -target "$swift_target" -I "$build_dir" -I "$ffi" -L "$build_dir" -lWrenKit -Xlinker -rpath -Xlinker "$build_dir" \
   Sources/Wren/MessageWebView.swift Tests/AppSecurity/MessageWebViewRegression.swift -o "$build_dir/reader-tests"
 "$build_dir/reader-tests" "$build_dir/ports.json"
