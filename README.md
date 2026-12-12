@@ -89,8 +89,8 @@ mail apps have to be turned on in Wren (Admin → Settings & policies → Securi
   are Wren's own settings, the same as in Settings on the web, so a change shows up in both
 - Settings → General: which account new mail is from when All Inboxes is showing, and whether new mail
   shows a notification and plays a sound. Settings → Viewing: the size of message text
-- The admin panel for Wren's administrators and helpdesk staff (Wren → Admin Panel…, ⌥⌘A, or the button at
-  the bottom of the sidebar), with every page of the one on the web:
+- Administrators and helpdesk staff can open the admin panel from Settings → Accounts → Administration,
+  Wren → Admin Panel… or ⌥⌘A. It includes every page of the web admin panel.
   - Overview: alerts (fix, dismiss, check again), the setup checklist, today's numbers, the last weeks
     of mail and sign-ins to look at
   - Users: search, add one or import a CSV (with a dry run first), export a CSV, change several people
