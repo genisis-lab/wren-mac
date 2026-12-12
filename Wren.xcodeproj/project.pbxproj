@@ -40,6 +40,7 @@
 		49F466305122589001EA79E8 /* InviteCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 81B42B8CAA8D231311691A5F /* InviteCard.swift */; };
 		4C310DC5C7C74FC0EEAE56B6 /* Demo.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC706752F0F219CB8D9CCB84 /* Demo.swift */; };
 		4F1698442FB447B91C18B54F /* AliasesSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = 935BB26145165406B1E43BAB /* AliasesSettings.swift */; };
+		50250CA55FFB27CF435A8B3C /* OutboxView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C5230720E193EC8D4CEBB2ED /* OutboxView.swift */; };
 		52C16A03F29CA6F46A2B9A2C /* UnreadMail.swift in Sources */ = {isa = PBXBuildFile; fileRef = A3D34C60B8A69FE2104BE560 /* UnreadMail.swift */; };
 		5735219B65DCF8CB92EB07F0 /* AdminSystem.swift in Sources */ = {isa = PBXBuildFile; fileRef = FAA81AE2D90199D5AAC1CA35 /* AdminSystem.swift */; };
 		5824E970115C3A1F1401C81B /* WrenShare.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 9700900A158E1EDBE3A8CE48 /* WrenShare.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
@@ -76,6 +77,7 @@
 		902CB540957C56464BE82E99 /* OpenPGP.js LICENSE (LGPL-3.0).txt in Resources */ = {isa = PBXBuildFile; fileRef = 86746A82D57839174F40D61C /* OpenPGP.js LICENSE (LGPL-3.0).txt */; };
 		941F22B2DB314BB628AEB25B /* mail-parser LICENSE (MIT).txt in Resources */ = {isa = PBXBuildFile; fileRef = 79ADD1885C142E67D4700D6C /* mail-parser LICENSE (MIT).txt */; };
 		948FA665D25E613E863953C8 /* ListNotices.swift in Sources */ = {isa = PBXBuildFile; fileRef = 873C9639B6CE1ABB893C59CC /* ListNotices.swift */; };
+		95ECAD36EC8B0BB317342206 /* TeamPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C479CE589A30E2A866C447E /* TeamPanel.swift */; };
 		9617B3F23E608D0FC5D24F92 /* Updates.swift in Sources */ = {isa = PBXBuildFile; fileRef = ABEC626D53C7A267F87F52BB /* Updates.swift */; };
 		9757F2B6222DFF04ECDCC030 /* ConversationWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = C9D3AC8891C097B13FDCA597 /* ConversationWindow.swift */; };
 		97F91DCC9CD930AE5BC06CA5 /* AdminPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 76D15A925126463D0E10B927 /* AdminPanel.swift */; };
@@ -167,6 +169,7 @@
 		300275FE4A997F3FBB761B33 /* MailStore+Transfer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MailStore+Transfer.swift"; sourceTree = "<group>"; };
 		34E4451286886E85C89BEB6C /* SidebarSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SidebarSupport.swift; sourceTree = "<group>"; };
 		36BEEEAC09E8FD5C0A0A56C1 /* WrenWidget.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = WrenWidget.entitlements; sourceTree = "<group>"; };
+		3C479CE589A30E2A866C447E /* TeamPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TeamPanel.swift; sourceTree = "<group>"; };
 		3D993A3A497E109743542BB0 /* TransferRunner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TransferRunner.swift; sourceTree = "<group>"; };
 		3FC370CCCCB47DFCE4C4B0AF /* MailStore+SavedReplies.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MailStore+SavedReplies.swift"; sourceTree = "<group>"; };
 		405F0747E5EF0C32B597FABB /* MailStore+ThreadActions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MailStore+ThreadActions.swift"; sourceTree = "<group>"; };
@@ -239,6 +242,7 @@
 		BA3BFA6A524076149F0CF248 /* Spotlight.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Spotlight.swift; sourceTree = "<group>"; };
 		BAC88B4799C96E26502D91D9 /* AdminOverview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdminOverview.swift; sourceTree = "<group>"; };
 		C3A0092BDEDF8205BA0FE8EA /* ContactsSheets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContactsSheets.swift; sourceTree = "<group>"; };
+		C5230720E193EC8D4CEBB2ED /* OutboxView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OutboxView.swift; sourceTree = "<group>"; };
 		C55E1B5BF0F1AF16FA642A3A /* SavedSearches.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SavedSearches.swift; sourceTree = "<group>"; };
 		C8C26B8B47D74D725883757C /* MessageWebView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MessageWebView.swift; sourceTree = "<group>"; };
 		C99B3009EA9CD4636F4E10AC /* EncryptionKeys.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EncryptionKeys.swift; sourceTree = "<group>"; };
@@ -338,6 +342,7 @@
 				47B985B0FA60A4F3B388EEEA /* MainView.swift */,
 				C8C26B8B47D74D725883757C /* MessageWebView.swift */,
 				4E1884411FD7E25CCBB41B72 /* Outbox.swift */,
+				C5230720E193EC8D4CEBB2ED /* OutboxView.swift */,
 				929E5AD5D0F0EA64CED27A74 /* PackageShelf.swift */,
 				A9019439A3F0D12E735BCDED /* PackagesWindow.swift */,
 				52426C351F8202BD4C957F2C /* PageWindows.swift */,
@@ -364,6 +369,7 @@
 				BA3BFA6A524076149F0CF248 /* Spotlight.swift */,
 				602A011C4EA11146FE52A446 /* SubscriptionsWindow.swift */,
 				6365AA22A0741B0DC4F1DC08 /* SyncedSettings.swift */,
+				3C479CE589A30E2A866C447E /* TeamPanel.swift */,
 				2F30F8F32FBC2EC01ACFF43E /* ThreadActionItems.swift */,
 				3D993A3A497E109743542BB0 /* TransferRunner.swift */,
 				B1BA435F9A7E91EB2A45D089 /* TransferSheets.swift */,
@@ -689,6 +695,7 @@
 				FC67D3956DA447116829380B /* MainView.swift in Sources */,
 				5C19CB42F6C26B263238D319 /* MessageWebView.swift in Sources */,
 				5B19C991EA598840387CA6D1 /* Outbox.swift in Sources */,
+				50250CA55FFB27CF435A8B3C /* OutboxView.swift in Sources */,
 				0FFE1974C91032067E922F4C /* PGP.swift in Sources */,
 				72ACA3D8D315B11DE47AC8AD /* PackageShelf.swift in Sources */,
 				867C1825996A0ADD5F7383FE /* PackagesWindow.swift in Sources */,
@@ -715,6 +722,7 @@
 				AE730F455432D94B5411436E /* Spotlight.swift in Sources */,
 				1D6F5B2EFF95C86A91CAA742 /* SubscriptionsWindow.swift in Sources */,
 				B751D494331155E5F48F87BD /* SyncedSettings.swift in Sources */,
+				95ECAD36EC8B0BB317342206 /* TeamPanel.swift in Sources */,
 				626A59F871AF79259E930BD0 /* ThreadActionItems.swift in Sources */,
 				1CFE4F7844BE53B3646D207F /* TransferRunner.swift in Sources */,
 				5E0D0A4A2CE06FF478EAE776 /* TransferSheets.swift in Sources */,
@@ -850,7 +858,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 0.1.2;
+				MARKETING_VERSION = 0.2.0;
 				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
 				MTL_FAST_MATH = YES;
 				ONLY_ACTIVE_ARCH = YES;
@@ -931,7 +939,7 @@
 				GCC_WARN_UNUSED_FUNCTION = YES;
 				GCC_WARN_UNUSED_VARIABLE = YES;
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 0.1.2;
+				MARKETING_VERSION = 0.2.0;
 				MTL_ENABLE_DEBUG_INFO = NO;
 				MTL_FAST_MATH = YES;
 				PRODUCT_NAME = "$(TARGET_NAME)";
