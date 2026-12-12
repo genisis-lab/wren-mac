@@ -5,10 +5,20 @@ It signs in with an app password and talks to your Wren server over JMAP
 ([docs/jmap.md](https://github.com/genisis-lab/mail/blob/claude/wren-mail/docs/jmap.md)), so
 mail apps have to be turned on in Wren (Admin → Settings & policies → Security).
 
-- Several Wren accounts (Settings → Accounts), with All Inboxes at the top of the sidebar
+- Several Wren accounts (Settings → Accounts). Filter All Inboxes by account or
+  unread mail, search across inboxes and retry an account that failed to load
+- Pin conversations in the inbox, set a follow-up when composing and check
+  Waiting for replies for upcoming and overdue reminders
+- Assign shared conversations, add internal notes and resolve them until the next
+  reply. Wren warns you when a teammate has already replied to the same message
+- Use Outbox to review pending and failed sends, stop eligible messages to edit
+  them, or retry delivery. Messages queued offline stay on this Mac
+- Schedule a personal message to repeat daily, weekly or monthly in your time zone.
+  Cancel the next copy in Scheduled to stop the series. These new server features
+  require Wren webmail 0.6.0 or later
 - Mailboxes, labels and shared mailboxes in the sidebar, with the web's views among each account's folders
-  in the web's order: Inbox, Starred, Snoozed, Important, Sent, Scheduled, Drafts, All Mail, then Archive,
-  Spam and Trash. Counted as on the web (conversations with unread mail; every conversation in Snoozed and
+  including Inbox, Starred, Snoozed, Important, Sent, Scheduled, Drafts, All Mail, Archive,
+  Spam and Trash. Counted as on the web (conversations with unread mail, every conversation in Snoozed and
   Scheduled, every message in Drafts), with a Dock badge of unread conversations. In Starred, Important
   and All Mail an action takes the whole conversation, as on the web, and archived mail stays in the view
 - Opens with your mail showing, and shows what you've looked at when you're offline: the last list

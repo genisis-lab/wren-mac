@@ -176,6 +176,8 @@ final class MailStore {
     private(set) var unsearchable: [String] = []
     /// "Select all N conversations" was chosen (see selectsAll).
     private(set) var selectingAll = false
+    /// Only a complete server result can authorize changes beyond the rows on screen.
+    private var completeListKey: ListKey?
     /// "Delete Forever" was asked for every conversation the list finds, not only the loaded ones.
     private(set) var deletingAll = false
     /// The one condition the list is narrowed to (until another mailbox is chosen).
@@ -734,6 +736,7 @@ final class MailStore {
     /// Show the selected mailbox from the top: what it showed last time, then what's on the server.
     func showMailbox() async {
         if selectedMailbox != .allInboxes { inboxLogin = nil }
+        completeListKey = nil
         selectingAll = false
         selectedThreads = openAfterLoad.map { [$0] } ?? []
         openAfterLoad = nil
@@ -813,6 +816,8 @@ final class MailStore {
         guard let ref = selectedMailbox else { return }
         listGeneration += 1
         let generation = listGeneration
+        let requestedKey = listKey
+        var complete = true
         let unreadOnly = self.unreadOnly
         let filter = listFilter
         let sort = ListPrefs.sort
@@ -834,6 +839,7 @@ final class MailStore {
             // and Edit), all of them, or those whose subject or recipients have the words typed.
             do {
                 let found = try await login.client.scheduledConversations(account: ref.account)
+                guard !Task.isCancelled, generation == listGeneration else { return }
                 login.scheduled[ref.account] = found.submissions
                 if self.login(login.id) === login {
                     let list = found.list.filter { $0.matches(typed) }
@@ -842,6 +848,8 @@ final class MailStore {
                     loaded = true
                 }
             } catch {
+                guard !Task.isCancelled, generation == listGeneration else { return }
+                complete = false
                 login.problem = error.localizedDescription
             }
         }
@@ -861,7 +869,8 @@ final class MailStore {
                     search: query.search?.filter, unreadOnly: unreadOnly, category: query.category, nudged: query.nudged,
                     extra: query.waitingFilter + filter.conditions(addresses: ownAddresses(query)), sort: order, limit: limit
                 )
-                guard self.login(login.id) === login else { continue }
+                guard !Task.isCancelled, generation == listGeneration else { return }
+                guard self.login(login.id) === login else { complete = false; continue }
                 // Searching all mail and in a view, each row lives in the folder its message is in.
                 rows += page.list.map { ($0, query.place ?? folderPlace(of: $0.email, login: login, account: query.account)) }
                 total += page.total
@@ -871,6 +880,8 @@ final class MailStore {
                     Spotlight.index(page.list, in: place)
                 }
             } catch {
+                guard !Task.isCancelled, generation == listGeneration else { return }
+                complete = false
                 login.problem = error.localizedDescription
                 // Offline: the list from last time.
                 if let place = query.place, !searching, filter == .none, query.category == nil, let cached = login.cache.list(account: place.account, mailbox: place.mailbox) {
@@ -892,8 +903,11 @@ final class MailStore {
                 }
             }
         }
-        // A newer load (another mailbox, a longer search) has started since, or nothing could be loaded at all.
-        guard generation == listGeneration, loaded else { return }
+        // Never extend a partial or cached selection to an account that reconnects later.
+        guard !Task.isCancelled, generation == listGeneration, requestedKey == listKey else { return }
+        completeListKey = loaded && complete && missingTerms.isEmpty ? requestedKey : nil
+        if completeListKey == nil { selectingAll = false }
+        guard loaded else { return }
         if ref == .allInboxes || everywhere {
             rows.sort { comesBefore($0.conversation, $1.conversation, by: sort, newestFirst: newestFirst) }
         }
@@ -1087,7 +1101,7 @@ final class MailStore {
     /// Bring up a conversation in a mailbox, such as new mail whose notification was clicked.
     func show(_ threadId: String, in ref: MailboxRef) {
         search = ""
-        if selectedMailbox == ref || (selectedMailbox == .allInboxes && inboxes.contains(ref)) {
+        if selectedMailbox == ref || (selectedMailbox == .allInboxes && shownInboxes.contains(ref) && rowPlaces[threadId] == ref) {
             selectedThreads = [threadId]
         } else {
             // Changing mailbox clears the selection when the list loads; this one is selected then.
@@ -1753,7 +1767,7 @@ final class MailStore {
     /// Every loaded row is selected and the list has more than are loaded: the bar above the list offers them all
     /// ("Select all N conversations"), as on the web.
     var offersSelectAll: Bool {
-        total > conversations.count && !conversations.isEmpty && conversations.allSatisfy { selectedThreads.contains($0.id) }
+        completeListKey == listKey && total > conversations.count && !conversations.isEmpty && conversations.allSatisfy { selectedThreads.contains($0.id) }
     }
 
     /// Every conversation the list finds is selected, not only the loaded ones, for as long as the list shows what
@@ -1762,6 +1776,7 @@ final class MailStore {
 
     /// "Select all N conversations in …".
     func selectAll() {
+        guard completeListKey == listKey else { return }
         selectedThreads = Set(conversations.map(\.id))
         selectingAll = true
         selectingAllKey = listKey
@@ -1789,19 +1804,31 @@ final class MailStore {
         var search: String
         var scope: SearchScope
         var inboxLogin: String?
+        var sources: [MailboxRef]
         var filter: ListFilter
         var sort: String
         var newestFirst: Bool
         var tab: InboxTab?
     }
 
-    private var listKey: ListKey { ListKey(mailbox: selectedMailbox, search: search, scope: searchScope, inboxLogin: inboxLogin, filter: listFilter, sort: ListPrefs.sort.rawValue, newestFirst: ListPrefs.newestFirst, tab: shownInboxTab) }
+    private var listKey: ListKey {
+        var sources: [MailboxRef] = []
+        if searchingEverywhere {
+            sources = combinedLogins.flatMap { login in
+                login.accounts.map { MailboxRef(login: login.id, account: $0.id, mailbox: "") }
+            }
+        } else if selectedMailbox == .allInboxes {
+            sources = shownInboxes
+        }
+        return ListKey(mailbox: selectedMailbox, search: search, scope: searchScope, inboxLogin: inboxLogin, sources: sources,
+                       filter: listFilter, sort: ListPrefs.sort.rawValue, newestFirst: ListPrefs.newestFirst, tab: shownInboxTab)
+    }
 
     /// Make a change to every conversation the list finds, not only the loaded ones ("Select all"), on the server:
     /// account by account (only `only`'s, when given), in rounds of 500 messages found by the list's own filter, never
     /// a list of every id (see JMAPClient.changeAll). It can't be undone; the list loads again once it's done.
     private func changeAll(_ change: BulkChange, in only: MailboxRef? = nil) async {
-        guard let ref = selectedMailbox else { return }
+        guard let ref = selectedMailbox, selectsAll else { return }
         let whole = wholeConversations
         let unreadOnly = self.unreadOnly
         let listFilter = self.listFilter
