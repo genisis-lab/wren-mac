@@ -59,6 +59,35 @@ final class MailViewTests: XCTestCase {
         XCTAssertEqual(submissions.conversationCount, 1)
     }
 
+    func testOnlyServersWithPinsAndWaitingGetTheirPropertiesAndSorts() {
+        let inbox = Mailbox(id: "inbox", name: "Inbox", role: "inbox", sortOrder: 0, totalEmails: 0, unreadEmails: 0)
+        XCTAssertFalse(MailView.sidebar([inbox]).contains { $0.id == MailView.waiting.id })
+        XCTAssertTrue(MailView.sidebar([inbox], showsWaiting: true).contains { $0.id == MailView.waiting.id })
+        XCTAssertEqual(Feature.listProperties([Feature.pins]), ["pinned"])
+        XCTAssertEqual(Feature.readerProperties([Feature.waiting]), ["draftFollowUpAt"])
+        XCTAssertEqual(ThreadAction.pin.json, ["type": "pin"])
+        XCTAssertEqual(ThreadAction.unpin.json, ["type": "unpin"])
+        let date: JSON = ["property": "receivedAt", "isAscending": false]
+        XCTAssertEqual(MailView.prioritized([date], pins: false, waiting: false), [date])
+        XCTAssertEqual(MailView.prioritized([date], pins: true, waiting: false), [["property": "pinned", "isAscending": false], date])
+        XCTAssertEqual(MailView.prioritized([date], pins: false, waiting: true), [["property": "followUpAt", "isAscending": true], date])
+    }
+
+    func testDraftReminderRoundTrip() throws {
+        let me = Identity(id: "I1", name: "Ada", email: "ada@wren.test")
+        let email = try ([
+            "id": "M1", "threadId": "T1", "mailboxIds": ["drafts": true], "keywords": ["$draft": true],
+            "draftFollowUpAt": "2030-01-02T03:04:05Z", "pinned": true,
+        ] as JSON).decode(Email.self)
+        XCTAssertEqual(email.pinned, true)
+        var draft = Draft.editing(email, account: "u1", identities: [me])
+        XCTAssertNil(try draft.emailObject(from: me, draftsMailbox: "drafts")["draftFollowUpAt"])
+        let saved = try draft.emailObject(from: me, draftsMailbox: "drafts", supportsReminders: true)
+        XCTAssertEqual(saved["draftFollowUpAt"], "2030-01-02T03:04:05Z")
+        draft.followUpAt = nil
+        XCTAssertNil(try draft.emailObject(from: me, draftsMailbox: "drafts", supportsReminders: true)["draftFollowUpAt"])
+    }
+
     // MARK: Filters
 
     func testViewsLeaveFoldersOutWithNot() {
