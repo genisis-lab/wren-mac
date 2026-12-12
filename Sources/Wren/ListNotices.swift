@@ -7,6 +7,9 @@ struct ListNotices: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            if store.selectedMailbox == .allInboxes {
+                CombinedInboxBar()
+            }
             if let ref = store.retentionNoticeRef {
                 RetentionNotice(ref: ref)
             }
@@ -29,7 +32,7 @@ extension MailStore {
     /// Whether the list shows a sign-in whose sending is paused (any sign-in, in All Inboxes).
     var listHasPausedSending: Bool {
         guard let ref = selectedMailbox else { return false }
-        if ref == .allInboxes { return logins.contains { $0.preferences?.sendingPaused == true } }
+        if ref == .allInboxes { return combinedLogins.contains { $0.preferences?.sendingPaused == true } }
         return login(ref.login)?.preferences?.sendingPaused == true
     }
 }
@@ -69,5 +72,54 @@ private struct PausedSendingBar: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
             .background(Color.red.opacity(0.12))
+    }
+}
+
+/// Keep the other accounts available when one server is unreachable.
+private struct CombinedInboxBar: View {
+    @Environment(MailStore.self) private var store
+
+    var body: some View {
+        VStack(spacing: 5) {
+            HStack {
+                Picker("Account", selection: Binding<String?>(
+                    get: { store.inboxLogin },
+                    set: { id in Task { await store.setInboxLogin(id) } }
+                )) {
+                    Text("All accounts").tag(nil as String?)
+                    ForEach(store.logins) { login in
+                        Text(login.username).tag(Optional(login.id))
+                    }
+                }
+                .labelsHidden()
+                .accessibilityLabel("Filter by account")
+                .pickerStyle(.menu)
+                Spacer(minLength: 4)
+                Button {
+                    Task { await store.toggleUnreadOnly() }
+                } label: {
+                    Label("Unread", systemImage: store.unreadOnly ? "checkmark.circle.fill" : "circle")
+                }
+                .help(store.unreadOnly ? "Show all messages" : "Show unread messages")
+            }
+            ForEach(store.combinedLogins) { login in
+                if let problem = login.problem {
+                    HStack {
+                        Label(login.username + " couldn’t refresh", systemImage: "exclamationmark.triangle")
+                            .lineLimit(2)
+                            .help(problem)
+                        Spacer()
+                        Button("Retry") { Task { await store.refresh(login) } }
+                            .buttonStyle(.link)
+                            .disabled(store.isLoading)
+                    }
+                    .font(.caption)
+                }
+            }
+        }
+        .controlSize(.small)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(.bar)
     }
 }

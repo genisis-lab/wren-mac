@@ -19,42 +19,65 @@ struct QueuedSend: Codable, Equatable, Identifiable {
     /// Why Wren wouldn't save it last time (said once).
     var problem: String?
     var queued = Date.now
+    /// The sender stopped this copy to edit. It stays here until saved to Drafts or sent again.
+    var paused: Bool?
 }
 
 /// The messages waiting to send, oldest first.
 @Observable
 final class Outbox {
-    private(set) var waiting: [QueuedSend] = Outbox.load()
+    private(set) var waiting: [QueuedSend] = []
+    private(set) var unreadable = false
+
+    init() {
+        do { waiting = try Self.kept.read() }
+        catch { unreadable = true }
+    }
     /// Sign-ins whose messages are being sent now: one go at a time.
     var sending: Set<String> = []
     /// The next try, after one that found Wren out of reach.
     @ObservationIgnored var retry: Task<Void, Never>?
 
-    func count(_ login: String) -> Int { waiting.filter { $0.login == login }.count }
+    func count(_ login: String) -> Int { waiting.filter { $0.login == login && $0.paused != true }.count }
 
     /// Why Wren wouldn't save a message from this sign-in that's still waiting, if it wouldn't.
     func problem(_ login: String) -> String? { waiting.first { $0.login == login && $0.problem != nil }?.problem }
 
-    func add(_ item: QueuedSend) {
-        waiting.append(item)
-        save()
+    private func replace(_ items: [QueuedSend]) -> Bool {
+        guard !unreadable, Self.kept.save(items) else { return false }
+        waiting = items
+        return true
     }
 
-    func update(_ item: QueuedSend) {
-        guard let i = waiting.firstIndex(where: { $0.id == item.id }) else { return }
-        waiting[i] = item
-        save()
+    func add(_ item: QueuedSend) -> Bool {
+        let previous = waiting.filter { !($0.paused == true && $0.draft.id == item.draft.id && $0.login == item.login) }
+        return replace(previous + [item])
     }
 
-    func remove(_ id: UUID) {
-        waiting.removeAll { $0.id == id }
-        save()
+    @discardableResult
+    func update(_ item: QueuedSend) -> Bool {
+        guard waiting.contains(where: { $0.id == item.id }) else { return false }
+        return replace(waiting.map { $0.id == item.id ? item : $0 })
+    }
+
+    @discardableResult
+    func remove(_ id: UUID) -> Bool { replace(waiting.filter { $0.id != id }) }
+
+    func saved(_ draft: Draft) {
+        if let paused = waiting.first(where: { $0.paused == true && $0.draft.id == draft.id }) { remove(paused.id) }
+    }
+
+    func savePaused(_ draft: Draft) -> Bool {
+        guard var item = waiting.first(where: { $0.paused == true && $0.draft.id == draft.id }) else { return false }
+        item.draft = draft
+        item.savedAs = nil
+        return update(item)
     }
 
     /// Removing a sign-in takes what it had waiting with it, as signing out does on the web.
     func forget(_ login: String) {
         waiting.removeAll { $0.login == login }
-        save()
+        if !unreadable { Self.kept.save(waiting) }
     }
 
     /// Kept in Application Support/Wren/Waiting.sqlite; kept in Outbox.json before.
@@ -63,40 +86,35 @@ final class Outbox {
         legacyFile: "Outbox.json"
     )
 
-    private static func load() -> [QueuedSend] {
-        kept.load()
-    }
-
-    private func save() {
-        Self.kept.save(waiting)
-    }
 }
 
 extension MailStore {
     /// Keep a message that couldn't be sent because Wren can't be reached, to send once it can. `savedAs` is its copy
     /// in Drafts when it got that far.
-    func queueSend(_ draft: Draft, at date: Date?, savedAs: String?) {
+    func queueSend(_ draft: Draft, at date: Date?, savedAs: String?) -> Bool {
         var draft = draft
         // From the same sign-in later, whichever others there are by then.
-        draft.login = (self.login(draft.login) ?? logins.first)?.id ?? draft.login
-        outbox.add(QueuedSend(login: draft.login ?? "", draft: draft, sendAt: date, savedAs: savedAs))
+        guard let login = draft.login == nil ? logins.first : self.login(draft.login) else { return false }
+        draft.login = login.id
+        guard outbox.add(QueuedSend(login: login.id, draft: draft, sendAt: date, savedAs: savedAs)) else { return false }
         retryOutboxSoon()
+        return true
     }
 
     /// Send the messages waiting from a sign-in, in the background, so a reconnect doesn't cut them off.
-    func sendOutbox(_ login: Login) {
+    func sendOutbox(_ login: Login, only id: UUID? = nil) {
         guard outbox.count(login.id) > 0, !outbox.sending.contains(login.id) else { return }
         outbox.sending.insert(login.id)
         Task {
-            await sendWaiting(login)
+            await sendWaiting(login, only: id)
             outbox.sending.remove(login.id)
         }
     }
 
     /// Oldest first, each saved to Drafts and then sent. One Wren refuses stays in Drafts, with an alert, as on the
     /// web; one it won't even save there keeps waiting, so nothing written is lost.
-    private func sendWaiting(_ login: Login) async {
-        for var item in outbox.waiting where item.login == login.id {
+    private func sendWaiting(_ login: Login, only selected: UUID?) async {
+        for var item in outbox.waiting where item.login == login.id && item.paused != true && (selected == nil || selected == item.id) {
             guard self.login(login.id) === login else { return }
             do {
                 let id: String
@@ -107,13 +125,19 @@ extension MailStore {
                     item.draft.adopt(copied)
                     item.savedAs = copied.id
                     item.problem = nil
-                    outbox.update(item)
+                    guard outbox.update(item) else {
+                        alert = "Couldn’t update Outbox on this Mac. Check Drafts before trying again."
+                        return
+                    }
                     id = copied.id
                 }
                 guard self.login(login.id) === login else { return }
                 // At Send Later's time when that's still to come; now otherwise.
                 try await send(item.draft, savedAs: id, at: item.sendAt.flatMap { $0 > .now ? $0 : nil })
-                outbox.remove(item.id)
+                guard outbox.remove(item.id) else {
+                    alert = "Wren accepted the message but couldn’t clear its local copy. Check Sent before trying again."
+                    return
+                }
             } catch JMAPError.unauthorized(_) {
                 // The app password was turned down: it waits for signing in again.
                 return

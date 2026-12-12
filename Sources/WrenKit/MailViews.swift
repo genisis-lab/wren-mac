@@ -6,7 +6,7 @@ import Foundation
 /// A view the sidebar shows among an account's folders: mail found by a search, or for Scheduled, the messages
 /// waiting to be sent. It isn't a mailbox, so nothing can be moved or dropped into it.
 public enum MailView: String, CaseIterable, Sendable {
-    case starred, important, all, scheduled
+    case starred, important, all, scheduled, waiting
 
     /// Its id where a mailbox's would be. It can't be a JMAP id, which has only letters, digits, "-" and "_".
     public var id: String { "view:\(rawValue)" }
@@ -21,6 +21,7 @@ public enum MailView: String, CaseIterable, Sendable {
         case .starred: "Starred"
         case .important: "Important"
         case .all: "All Mail"
+        case .waiting: "Waiting for Replies"
         case .scheduled: "Scheduled"
         }
     }
@@ -32,6 +33,7 @@ public enum MailView: String, CaseIterable, Sendable {
         case .starred: "flagged"
         case .important: "important"
         case .all: "all"
+        case .waiting: "waiting"
         case .scheduled: "scheduled"
         }
     }
@@ -52,6 +54,7 @@ public enum MailView: String, CaseIterable, Sendable {
         case .starred: ("$flagged", ["junk", "trash"])
         case .important: ("$important", ["junk", "trash", "drafts"])
         case .all: (nil, ["junk", "trash", "drafts"])
+        case .waiting: (nil, [])
         case .scheduled: nil
         }
     }
@@ -62,15 +65,23 @@ public enum MailView: String, CaseIterable, Sendable {
         return roles.filter { outside.contains($0.value) }.keys.sorted()
     }
 
+    /// Ask the server to put pins first or sort reminders by due date before it limits the page.
+    public static func prioritized(_ order: JSON, pins: Bool, waiting: Bool) -> JSON {
+        let comparators = order.array ?? []
+        if waiting { return .array([["property": "followUpAt", "isAscending": true]] + comparators) }
+        if pins { return .array([["property": "pinned", "isAscending": false]] + comparators) }
+        return order
+    }
+
     /// Where folders and views go in the sidebar, as on the web: Inbox, Starred, Snoozed, Important, Sent, Scheduled,
     /// Drafts, All Mail, then Archive (which the web doesn't have), Spam and Trash. Other folders come after.
-    static let sidebarOrder = ["inbox", "flagged", "snoozed", "important", "sent", "scheduled", "drafts", "all", "archive", "junk", "trash"]
+    static let sidebarOrder = ["inbox", "flagged", "snoozed", "important", "sent", "waiting", "scheduled", "drafts", "all", "archive", "junk", "trash"]
 
     /// An account's folders with the views among them, in the sidebar's order (labels, which have no role, aren't in
     /// it). The views show once the folders are known; Scheduled only where the account can send.
-    public static func sidebar(_ boxes: [Mailbox], scheduledThreads: Int = 0, canSend: Bool = true) -> [Mailbox] {
+    public static func sidebar(_ boxes: [Mailbox], scheduledThreads: Int = 0, canSend: Bool = true, showsWaiting: Bool = false) -> [Mailbox] {
         guard boxes.contains(where: { $0.role != nil }) else { return [] }
-        let views = allCases.filter { $0 != .scheduled || canSend }.map { $0.mailbox(scheduledThreads: scheduledThreads) }
+        let views = allCases.filter { ($0 != .scheduled || canSend) && ($0 != .waiting || showsWaiting) }.map { $0.mailbox(scheduledThreads: scheduledThreads) }
         let rank = { (box: Mailbox) in sidebarOrder.firstIndex(of: box.role ?? "") ?? sidebarOrder.count }
         let entries = Array((boxes.filter { $0.role != nil } + views).enumerated())
         return entries.sorted { (rank($0.element), $0.offset) < (rank($1.element), $1.offset) }.map(\.element)
@@ -146,6 +157,7 @@ public struct EmptyList: Hashable, Sendable {
         case "important": return EmptyList("No important messages")
         case "sent": return EmptyList("No sent messages", "Messages you send will appear here.")
         // The web says "Schedule send" from its Send button; here it's Send Later, by Send.
+        case "waiting": return EmptyList("No pending reminders", "Choose Remind Me If No Reply when you write a message.")
         case "scheduled": return EmptyList("Nothing scheduled", "Use “Send Later” when you write a message.")
         case "drafts": return EmptyList("You don’t have any saved drafts", "Saving a draft allows you to keep a message you aren’t ready to send yet.")
         case "all": return EmptyList("No conversations yet")

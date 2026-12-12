@@ -142,6 +142,30 @@ final class MailStore {
 
     enum SearchScope: Hashable { case mailbox, everywhere }
 
+    /// Narrow the combined list and its searches without switching to a different mailbox.
+    private(set) var inboxLogin: String?
+    var combinedLogins: [Login] {
+        guard selectedMailbox == .allInboxes, let inboxLogin else { return logins }
+        return logins.filter { $0.id == inboxLogin }
+    }
+
+    private var shownInboxes: [MailboxRef] {
+        guard selectedMailbox == .allInboxes, let inboxLogin else { return inboxes }
+        return inboxes.filter { $0.login == inboxLogin }
+    }
+
+    func setInboxLogin(_ id: String?) async {
+        guard selectedMailbox == .allInboxes, inboxLogin != id, id == nil || login(id) != nil else { return }
+        inboxLogin = id
+        clearSelection()
+        conversations = []
+        rowPlaces = [:]
+        total = 0
+        limit = 50
+        listEpoch += 1
+        await loadList()
+    }
+
     /// A search of all mail is showing (All Mailboxes, or words that say where to look, such as in:sent), so each row
     /// may be from a different mailbox.
     var searchingEverywhere: Bool {
@@ -261,6 +285,7 @@ final class MailStore {
         if let view = MailView(id: ref.mailbox) {
             // A view of one account's mail, for as long as that account is there.
             guard let login = login(ref.login), login.accounts.contains(where: { $0.id == ref.account }) else { return nil }
+            if view == .waiting, login.accounts.first(where: { $0.id == ref.account })?.has(Feature.waiting) != true { return nil }
             return view.mailbox(scheduledThreads: login.scheduled[ref.account]?.conversationCount ?? 0)
         }
         if ref == .allInboxes {
@@ -300,7 +325,7 @@ final class MailStore {
 
     /// An account's folders and views, in the sidebar's order (labels come after, on their own).
     func sidebar(_ login: Login, account: Account) -> [Mailbox] {
-        MailView.sidebar(login.mailboxes[account.id] ?? [], scheduledThreads: login.scheduled[account.id]?.conversationCount ?? 0, canSend: account.canSend != false)
+        MailView.sidebar(login.mailboxes[account.id] ?? [], scheduledThreads: login.scheduled[account.id]?.conversationCount ?? 0, canSend: account.canSend != false, showsWaiting: account.has(Feature.waiting))
     }
 
     /// The account's folders by id, with their roles (labels have none).
@@ -418,6 +443,15 @@ final class MailStore {
         // Messages waiting to send go too, unless Wren turned the app password down: then they wait for signing in again.
         if message == nil { outbox.forget(login.id) }
         logins.removeAll { $0 === login }
+        if inboxLogin == login.id { inboxLogin = nil }
+        if selectedMailbox == .allInboxes {
+            let removed = Set(rowPlaces.filter { $0.value.login == login.id }.keys)
+            selectedThreads.subtract(removed)
+            conversations.removeAll { removed.contains($0.id) }
+            selectingAll = false
+            listGeneration += 1
+            if logins.count > 1 { Task { await loadList() } }
+        }
         save()
         undoManager?.removeAllActions()
         if selectedMailbox?.login == login.id || (selectedMailbox == .allInboxes && logins.count < 2) {
@@ -665,6 +699,7 @@ final class MailStore {
     /// Whether the list has rows from this account.
     private func listShows(_ login: Login, account: String) -> Bool {
         guard let ref = selectedMailbox else { return false }
+        if ref == .allInboxes, let inboxLogin, login.id != inboxLogin { return false }
         if searchingEverywhere { return true }
         if ref == .allInboxes { return inboxes.contains { $0.login == login.id && $0.account == account } }
         return ref.login == login.id && ref.account == account
@@ -673,10 +708,12 @@ final class MailStore {
     /// Changed messages, applied to the rows they show in. False when the list has to be searched again instead
     /// (a message came into a mailbox being shown, or the one a row shows left it).
     private func patchRows(_ emails: [Email], login: Login, account: String) -> Bool {
-        let shown = (selectedMailbox == .allInboxes ? inboxes : [selectedMailbox].compactMap { $0 }).filter { $0.login == login.id && $0.account == account }
+        let shown = (selectedMailbox == .allInboxes ? shownInboxes : [selectedMailbox].compactMap { $0 }).filter { $0.login == login.id && $0.account == account }
         for email in emails {
             if let i = conversations.firstIndex(where: { $0.email.id == email.id }) {
                 guard let place = place(of: conversations[i].id), email.mailboxIds[place.mailbox] == true else { return false }
+                let previous = conversations[i].email
+                if previous.pinned != email.pinned || previous.nudged != email.nudged || previous.followUpAt != email.followUpAt { return false }
                 conversations[i].email.keywords = email.keywords
                 conversations[i].email.mailboxIds = email.mailboxIds
                 conversations[i].update(member: email)
@@ -696,6 +733,7 @@ final class MailStore {
 
     /// Show the selected mailbox from the top: what it showed last time, then what's on the server.
     func showMailbox() async {
+        if selectedMailbox != .allInboxes { inboxLogin = nil }
         selectingAll = false
         selectedThreads = openAfterLoad.map { [$0] } ?? []
         openAfterLoad = nil
@@ -750,6 +788,10 @@ final class MailStore {
     /// Whether `a` comes before `b` in the list's sort, for rows that come from more than one query. Mail's size
     /// isn't loaded with a row, so a list sorted by it merges by date.
     private func comesBefore(_ a: Conversation, _ b: Conversation, by sort: ListSort, newestFirst: Bool) -> Bool {
+        if currentRole == "inbox", search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           (a.email.pinned == true) != (b.email.pinned == true) {
+            return a.email.pinned == true
+        }
         func name(_ c: Conversation) -> String { (c.email.from?.first?.displayName ?? "").lowercased() }
         func date(_ c: Conversation) -> Date { c.email.receivedAt ?? .distantPast }
         switch sort {
@@ -784,8 +826,9 @@ final class MailStore {
         let typed = search
         let searching = !typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let everywhere = searchingEverywhere
-        // What an offline search couldn't search by (the lists kept don't have it).
-        var offlineUnsearchable: [String] = []
+        // Older servers and the offline cache may lack some conditions. Skip those
+        // accounts instead of silently showing everything matching the remaining terms.
+        var missingTerms: [String] = []
         if !everywhere, MailView(id: ref.mailbox) == .scheduled, let login = login(ref.login) {
             // Scheduled isn't a search: it's the messages waiting to go out (kept for its count and for Stop Sending
             // and Edit), all of them, or those whose subject or recipients have the words typed.
@@ -803,12 +846,20 @@ final class MailStore {
             }
         }
         for query in listQueries(ref) {
+            if let missing = query.search?.unsupported, !missing.isEmpty {
+                missingTerms += missing.filter { !missingTerms.contains($0) }
+                loaded = true
+                continue
+            }
             let login = query.login
             do {
+                let supportsPins = login.accounts.first { $0.id == query.account }?.has(Feature.pins) == true
+                let pinnedFirst = supportsPins && !searching && mailbox(query.place)?.role == "inbox"
+                let order = MailView.prioritized(sort.comparators(newestFirst: newestFirst), pins: pinnedFirst, waiting: query.waiting)
                 let page = try await login.client.conversations(
                     account: query.account, mailbox: query.place?.mailbox, excluding: query.excluding, keyword: query.keyword,
-                    search: query.search, unreadOnly: unreadOnly, category: query.category, nudged: query.nudged,
-                    extra: filter.conditions(addresses: ownAddresses(query)), sort: sort.comparators(newestFirst: newestFirst), limit: limit
+                    search: query.search?.filter, unreadOnly: unreadOnly, category: query.category, nudged: query.nudged,
+                    extra: query.waitingFilter + filter.conditions(addresses: ownAddresses(query)), sort: order, limit: limit
                 )
                 guard self.login(login.id) === login else { continue }
                 // Searching all mail and in a view, each row lives in the folder its message is in.
@@ -826,15 +877,17 @@ final class MailStore {
                     rows += withQueued(cached.conversations, in: place).map { ($0, place) }
                     total += cached.total
                     loaded = true
-                } else if searching, filter == .none, query.category == nil, query.keyword == nil, !query.nudged,
+                } else if searching, filter == .none, query.category == nil, query.keyword == nil, !query.nudged, !query.waiting,
                           let found = login.cache.search(
                               typed.trimmingCharacters(in: .whitespacesAndNewlines), account: query.account, mailboxes: login.mailboxes[query.account] ?? [],
                               in: query.place?.mailbox, excluding: query.excluding, unreadOnly: unreadOnly, limit: limit
                           ) {
-                    // Offline and searching: what the search finds among the lists kept on this Mac.
-                    rows += found.list.conversations.map { ($0, query.place ?? folderPlace(of: $0.email, login: login, account: query.account)) }
-                    total += found.list.total
-                    offlineUnsearchable += found.unsupported.filter { !offlineUnsearchable.contains($0) }
+                    if found.unsupported.isEmpty {
+                        rows += found.list.conversations.map { ($0, query.place ?? folderPlace(of: $0.email, login: login, account: query.account)) }
+                        total += found.list.total
+                    } else {
+                        missingTerms += found.unsupported.filter { !missingTerms.contains($0) }
+                    }
                     loaded = true
                 }
             }
@@ -845,7 +898,7 @@ final class MailStore {
             rows.sort { comesBefore($0.conversation, $1.conversation, by: sort, newestFirst: newestFirst) }
         }
         rows = Array(rows.prefix(limit))
-        if filter == .unread {
+        if filter == .unread, missingTerms.isEmpty {
             // What's selected stays in the list once reading it has marked it read, as in Mail.
             let listed = Set(rows.map(\.conversation.id))
             let kept = conversations.filter { selectedThreads.contains($0.id) && !listed.contains($0.id) }
@@ -859,8 +912,7 @@ final class MailStore {
         conversations = rows.map(\.conversation)
         rowPlaces = Dictionary(rows.map { ($0.conversation.id, $0.place) }, uniquingKeysWith: { a, _ in a })
         self.total = total
-        let unsupported = SearchQuery(typed, mailboxes: []).unsupported
-        unsearchable = searching ? unsupported + offlineUnsearchable.filter { !unsupported.contains($0) } : []
+        unsearchable = searching ? missingTerms : []
         refreshTabCounts()
         // "Select all" takes in rows that come later (more of the list, new mail), until the list shows something else.
         if selectingAll {
@@ -878,13 +930,15 @@ final class MailStore {
         var place: MailboxRef?
         var excluding: [String] = []
         var keyword: String?
-        var search: JSON?
+        var search: SearchQuery?
         /// The Inbox tab shown, and whether nudged sent mail comes with it (see MailStore+InboxTabs).
         var category: String?
         var nudged = false
+        var waiting = false
+        var waitingFilter: [JSON] { waiting ? [["waiting": true]] : [] }
 
         func filter(unreadOnly: Bool, extra: [JSON] = []) -> JSON {
-            JMAPClient.listFilter(mailbox: place?.mailbox, excluding: excluding, keyword: keyword, unreadOnly: unreadOnly, search: search, category: category, nudged: nudged, extra: extra)
+            JMAPClient.listFilter(mailbox: place?.mailbox, excluding: excluding, keyword: keyword, unreadOnly: unreadOnly, search: search?.filter, category: category, nudged: nudged, extra: waitingFilter + extra)
         }
     }
 
@@ -899,26 +953,29 @@ final class MailStore {
     private func listQueries(_ ref: MailboxRef) -> [ListQuery] {
         let text = search.trimmingCharacters(in: .whitespacesAndNewlines)
         func parsed(_ login: Login, _ account: String) -> SearchQuery? {
-            text.isEmpty ? nil : SearchQuery(text, mailboxes: login.mailboxes[account] ?? [])
+            guard !text.isEmpty else { return nil }
+            let features = login.accounts.first { $0.id == account }?.features ?? []
+            return SearchQuery(text, mailboxes: login.mailboxes[account] ?? [], features: features)
         }
         if searchingEverywhere {
-            return logins.flatMap { login in
+            return combinedLogins.flatMap { login in
                 login.accounts.map { account -> ListQuery in
                     let query = parsed(login, account.id)
                     let bins = (login.mailboxes[account.id] ?? []).filter { ["trash", "junk"].contains($0.role ?? "") }.map(\.id)
-                    return ListQuery(login: login, account: account.id, excluding: query?.scoped == true ? [] : bins, search: query?.filter)
+                    return ListQuery(login: login, account: account.id, excluding: query?.scoped == true ? [] : bins, search: query)
                 }
             }
         }
         if let view = MailView(id: ref.mailbox) {
             guard let found = view.search, let login = login(ref.login) else { return [] }
+            if view == .waiting, mailbox(ref) == nil { return [] }
             let excluding = view.excluded(roles: roles(in: ref))
-            return [ListQuery(login: login, account: ref.account, excluding: excluding, keyword: found.keyword, search: parsed(login, ref.account)?.filter)]
+            return [ListQuery(login: login, account: ref.account, excluding: excluding, keyword: found.keyword, search: parsed(login, ref.account), waiting: view == .waiting)]
         }
-        return (ref == .allInboxes ? inboxes : [ref]).compactMap { place in
+        return (ref == .allInboxes ? shownInboxes : [ref]).compactMap { place in
             login(place.login).map { login in
                 let extra = inboxFilter(for: place)
-                return ListQuery(login: login, account: place.account, place: place, search: parsed(login, place.account)?.filter, category: extra.category, nudged: extra.nudged)
+                return ListQuery(login: login, account: place.account, place: place, search: parsed(login, place.account), category: extra.category, nudged: extra.nudged)
             }
         }
     }
@@ -1491,7 +1548,7 @@ final class MailStore {
     /// go out, nor drafts). Not for every conversation the list finds ("Select all"): only loaded ones snooze.
     func canSnooze(_ ids: Set<String>) -> Bool {
         guard !isAll(ids), let ref = selectedMailbox, !["trash", "junk", "scheduled"].contains(currentRole ?? "") else { return false }
-        let refs = ref == .allInboxes ? inboxes : [ref]
+        let refs = ref == .allInboxes ? shownInboxes : [ref]
         guard !refs.isEmpty, refs.allSatisfy({ r in login(r.login)?.accounts.first { $0.id == r.account }?.canSnooze == true }) else { return false }
         return conversations.contains { c in ids.contains(c.id) && (place(of: c.id).map { c.canSnooze(roles: roles(in: $0)) } ?? false) }
     }
@@ -1599,7 +1656,7 @@ final class MailStore {
     /// Mark everything in a mailbox as read.
     func markAllRead(in ref: MailboxRef) async {
         // A view isn't a mailbox the server knows.
-        let places = (ref == .allInboxes ? inboxes : [ref]).filter { MailView(id: $0.mailbox) == nil }
+        let places = (ref == .allInboxes ? shownInboxes : [ref]).filter { MailView(id: $0.mailbox) == nil }
         for place in places {
             do {
                 try await login(place.login)?.client.markAllRead(account: place.account, mailbox: place.mailbox)
@@ -1653,7 +1710,9 @@ final class MailStore {
         look.labels = boxes.filter { $0.role == nil && summary.labels.contains($0.id) }.prefix(3).map { RowLabel(id: $0.id, name: $0.name, color: $0.color) }
         if searchingEverywhere {
             // Each row's own folder says where it is.
-            look.place = mailbox(place)?.name
+            let folder = mailbox(place)?.name
+            let address = account?.isPersonal == true ? login.username : account?.name
+            look.place = logins.count > 1 ? [address, folder].compactMap { $0 }.joined(separator: " · ") : folder
             look.inboxChip = false
         } else if selectedMailbox == .allInboxes {
             look.place = account.map { $0.isPersonal ? login.username : $0.name }
@@ -1729,13 +1788,14 @@ final class MailStore {
         var mailbox: MailboxRef?
         var search: String
         var scope: SearchScope
+        var inboxLogin: String?
         var filter: ListFilter
         var sort: String
         var newestFirst: Bool
         var tab: InboxTab?
     }
 
-    private var listKey: ListKey { ListKey(mailbox: selectedMailbox, search: search, scope: searchScope, filter: listFilter, sort: ListPrefs.sort.rawValue, newestFirst: ListPrefs.newestFirst, tab: shownInboxTab) }
+    private var listKey: ListKey { ListKey(mailbox: selectedMailbox, search: search, scope: searchScope, inboxLogin: inboxLogin, filter: listFilter, sort: ListPrefs.sort.rawValue, newestFirst: ListPrefs.newestFirst, tab: shownInboxTab) }
 
     /// Make a change to every conversation the list finds, not only the loaded ones ("Select all"), on the server:
     /// account by account (only `only`'s, when given), in rounds of 500 messages found by the list's own filter, never
@@ -1746,6 +1806,7 @@ final class MailStore {
         let unreadOnly = self.unreadOnly
         let listFilter = self.listFilter
         let queries = listQueries(ref).filter { query in
+            if query.search?.unsupported.isEmpty == false { return false }
             let place = MailboxRef(login: query.login.id, account: query.account, mailbox: "")
             if let only, only.login != place.login || only.account != place.account { return false }
             // A label belongs to one account.
@@ -1906,13 +1967,14 @@ final class MailStore {
     func saveCopy(_ draft: Draft) async throws -> SavedDraft {
         guard let login = login(of: draft), let place = place(of: draft), let identity = identity(for: draft), let drafts = mailbox(role: "drafts", in: place) else { throw NotConnected() }
         let saved = try await login.client.save(draft, from: identity, draftsMailbox: drafts.id)
+        outbox.saved(draft)
         await refresh(login)
         return saved
     }
 
     /// Send a saved draft, at `date` or now. Sent now from a message window (`undo` is the message as written, to
     /// open again), it's held for a few seconds first (Settings → Composing), so Undo Send can stop it.
-    func send(_ draft: Draft, savedAs emailId: String, at date: Date? = nil, undo: Draft? = nil) async throws {
+    func send(_ draft: Draft, savedAs emailId: String, at date: Date? = nil, undo: Draft? = nil, recurrence: String? = nil, confirmTeamReply: Bool = false) async throws {
         guard let login = login(of: draft), let place = place(of: draft), let identity = identity(for: draft),
               let drafts = mailbox(role: "drafts", in: place), let sent = mailbox(role: "sent", in: place)
         else { throw NotConnected() }
@@ -1920,7 +1982,8 @@ final class MailStore {
         let held = date == nil && undo != nil && hold > 0 ? Date.now.addingTimeInterval(Double(hold)) : nil
         let submission = try await login.client.submit(
             emailId: emailId, account: draft.accountId, identity: identity, recipients: draft.recipients, sendAt: date ?? held,
-            privateLinkDays: draft.privateLinkDays, draftsMailbox: drafts.id, sentMailbox: sent.id
+            privateLinkDays: draft.privateLinkDays, draftsMailbox: drafts.id, sentMailbox: sent.id,
+            followUpAt: draft.followUpAt, recurrence: recurrence, confirmTeamReply: confirmTeamReply
         )
         if let held, let undo, submission.isPending {
             let pending = PendingSend(submission: submission.id, login: login.id, account: draft.accountId, emailId: submission.emailId, draft: undo, until: submission.sendAt ?? held)
@@ -2036,11 +2099,19 @@ final class MailStore {
     }
 
     /// Whether a draft's account has Wren's extension (private links, PGP keys).
+    func supportsReminders(_ draft: Draft) -> Bool {
+        login(of: draft)?.accounts.first { $0.id == draft.accountId }?.has(Feature.waiting) == true
+    }
+
     func hasWren(_ draft: Draft) -> Bool {
         login(of: draft)?.accounts.first { $0.id == draft.accountId }?.hasWren == true
     }
 
     /// False for a shared mailbox you can only read.
+    func canRepeat(_ draft: Draft) -> Bool {
+        login(of: draft)?.accounts.first { $0.id == draft.accountId }?.has(Feature.recurringSend) == true
+    }
+
     func canSend(_ draft: Draft) -> Bool {
         login(of: draft)?.accounts.first { $0.id == draft.accountId }?.canSend != false
     }

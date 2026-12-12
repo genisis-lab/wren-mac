@@ -496,6 +496,42 @@ final class WrenKitTests: XCTestCase {
         XCTAssertEqual(seen.last?["destroy"], ["L7"])
     }
 
+    func testRepeatingSendsUseTheLocalTimeZoneAndShowInScheduled() async throws {
+        let client = JMAPClient(server: URL(string: "https://mail.test")!, username: "ada@wren.test", password: "wren_app", http: Mock.session)
+        Mock.handler = { request in
+            if request.url?.path == "/jmap/session" {
+                return [
+                    "apiUrl": "https://mail.test/jmap/api", "downloadUrl": "", "uploadUrl": "", "username": "ada@wren.test",
+                    "capabilities": [Capability.core: [:], Capability.mail: [:], Capability.wren: [:]],
+                    "accounts": ["u1": ["name": "ada@wren.test", "isPersonal": true, "accountCapabilities": [
+                        Capability.mail: [:], Capability.wren: ["features": ["recurringSend"]]
+                    ]]],
+                ]
+            }
+            let body = try JSONDecoder().decode(JSON.self, from: Mock.body(of: request))
+            let calls = body["methodCalls"]?.array ?? []
+            let first = calls.first?.array ?? []
+            if first.first?.string == "EmailSubmission/query" {
+                XCTAssertTrue(calls[1].array?[1]["properties"]?.array?.contains("recurrence") == true)
+                return ["methodResponses": [
+                    ["EmailSubmission/query", ["ids": ["S1"]], "0"],
+                    ["EmailSubmission/get", ["list": [["id": "S1", "emailId": "M1", "recurrence": "monthly"]]], "1"],
+                    ["Email/get", ["list": []], "2"],
+                ]]
+            }
+            let send = first[1]["create"]?["send"]
+            XCTAssertEqual(send?["recurrence"]?["frequency"], "monthly")
+            XCTAssertEqual(send?["recurrence"]?["timeZone"]?.string, TimeZone.current.identifier)
+            XCTAssertNotNil(send?["envelope"]?["mailFrom"]?["parameters"]?["HOLDUNTIL"])
+            return ["methodResponses": [["EmailSubmission/set", ["created": ["send": ["id": "S1", "undoStatus": "pending"]]], "0"]]]
+        }
+        let me = Identity(id: "I1", name: "Ada", email: "ada@wren.test")
+        try await client.submit(emailId: "M1", account: "u1", identity: me, recipients: [EmailAddress(email: "grace@example.com")],
+                                sendAt: .now + 3600, draftsMailbox: "d", sentMailbox: "s", recurrence: "monthly")
+        let pending = try await client.pendingSubmissions(account: "u1")
+        XCTAssertEqual(pending.first?.recurrence, "monthly")
+    }
+
     func testHeldSendsCanBeListedAndStopped() async throws {
         let client = JMAPClient(server: URL(string: "https://mail.test")!, username: "ada@wren.test", password: "wren_app", http: Mock.session)
         Mock.handler = { request in

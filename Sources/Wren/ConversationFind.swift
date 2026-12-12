@@ -47,6 +47,7 @@ struct ConversationMessages: View {
                             .padding(.horizontal, 20)
                             .padding(.top, 20)
                             .padding(.bottom, 4)
+                        TeamPanel(thread: first.threadId)
                         ParcelCardRow(threadId: first.threadId)
                     }
                     ForEach(shown) { email in

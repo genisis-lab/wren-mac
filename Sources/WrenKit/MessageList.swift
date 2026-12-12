@@ -13,7 +13,7 @@ extension Mailbox {
         switch role {
         case "drafts": totalEmails
         case "snoozed", "scheduled": totalThreads
-        case "sent", "archive", "trash", "flagged", "important", "all": 0
+        case "waiting", "sent", "archive", "trash", "flagged", "important", "all": 0
         default: unreadThreads
         }
     }
@@ -121,7 +121,7 @@ extension Conversation {
         let shown = messages(in: box)
 
         // The web names recipients in Sent, Drafts and Scheduled.
-        let toRecipients = context.view.map { $0 == .scheduled } ?? (role == "sent" || role == "drafts")
+        let toRecipients = context.view.map { $0 == .scheduled || $0 == .waiting } ?? (role == "sent" || role == "drafts")
         var people: [Participant] = []
         if toRecipients {
             people = (email.to ?? []).map { Participant(name: $0.displayName, email: $0.email, isMe: context.me.contains($0.email.lowercased())) }

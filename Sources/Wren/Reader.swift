@@ -509,8 +509,10 @@ struct MessageView: View {
             let when = submission.sendAt?.formatted(date: .complete, time: .shortened) ?? "later"
             Label("Scheduled to send \(when)", systemImage: "calendar.badge.clock")
             Spacer()
-            Button("Cancel") { cancelSend(submission) }
-                .accessibilityLabel("Cancel scheduled send")
+            if store.canSend(in: windowPlace) {
+                Button("Cancel") { cancelSend(submission) }
+                    .accessibilityLabel("Cancel scheduled send")
+            }
         }
         .font(.callout)
         .padding(10)

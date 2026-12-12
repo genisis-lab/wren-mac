@@ -9,6 +9,12 @@ struct ThreadActionItems: View {
 
     var body: some View {
         if store.offersThreadActions(ids) {
+            if store.offersPin(ids) {
+                let pinned = store.rows(ids).allSatisfy { $0.email.pinned == true }
+                Button(pinned ? "Unpin from Inbox" : "Pin to Top of Inbox") {
+                    Task { await store.act(pinned ? .unpin : .pin, on: ids) }
+                }
+            }
             let muted = store.allMuted(ids)
             Button(muted ? "Unmute" : "Mute") { Task { await store.act(muted ? .unmute : .mute, on: ids) } }
             if store.canMerge(ids) {
@@ -27,6 +33,9 @@ private struct FollowUpItems: View {
     var body: some View {
         let state = store.followUp(of: ids)
         if state.offered {
+            if store.rows(ids).first?.email.nudged == true {
+                Button("Mark Follow-Up Done") { Task { await store.act(.cancelFollowUp, on: ids) } }
+            }
             if let at = state.at {
                 Button("Cancel Reminder (\(ListDate.short(at)))") { Task { await store.act(.cancelFollowUp, on: ids) } }
             } else {

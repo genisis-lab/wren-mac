@@ -2,11 +2,13 @@ import Foundation
 
 /// What Thread/act can do besides moving to a tab: Wren's mute, merge and "remind me if no reply".
 public enum ThreadAction: Equatable, Sendable {
-    case mute, unmute, merge, cancelFollowUp
+    case pin, unpin, mute, unmute, merge, cancelFollowUp
     case followUp(Date)
 
     var json: JSON {
         switch self {
+        case .pin: ["type": "pin"]
+        case .unpin: ["type": "unpin"]
         case .mute: ["type": "mute"]
         case .unmute: ["type": "unmute"]
         case .merge: ["type": "merge"]

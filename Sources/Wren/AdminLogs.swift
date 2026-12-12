@@ -79,6 +79,9 @@ private struct QueueRow: View {
             .frame(width: 76, alignment: .leading)
             VStack(alignment: .leading, spacing: 2) {
                 Text(subjectText(item.subject)).lineLimit(1)
+                if let by = item.cancelledBy {
+                    Text(by == "sender" ? "Withdrawn by sender" : "Cancelled by administrator").font(.caption).foregroundStyle(.secondary)
+                }
                 Text("\(item.from ?? "") → \(item.recipients.isEmpty ? "(local only)" : item.recipients.joined(separator: ", "))")
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 if let e = item.lastError, item.status != "sent" {
@@ -90,7 +93,7 @@ private struct QueueRow: View {
             VStack(alignment: .trailing, spacing: 4) {
                 Text(adminAgo(item.updatedAt)).font(.caption).foregroundStyle(.secondary)
                 Text("\(item.attempts ?? 0) attempt\(item.attempts == 1 ? "" : "s")").font(.caption2).foregroundStyle(.tertiary)
-                if item.status == "failed" || item.status == "cancelled" {
+                if item.canRetry {
                     Button("Retry") { panel.change("POST", "/outbox/\(item.id)/retry") { _ in (text: "Queued again.", link: nil) } }
                         .controlSize(.small)
                 } else if item.status == "queued" {

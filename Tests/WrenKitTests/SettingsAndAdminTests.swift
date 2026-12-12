@@ -339,6 +339,14 @@ final class SettingsAndAdminTests: XCTestCase {
         XCTAssertEqual(invite.sentTo, "x@example.com")
         let queued = try JSONDecoder().decode(AdminQueued.self, from: Data(#"{"id":3,"kind":"user","message_id":"m","mail_from":"ada@wren.test","recipients":["b@example.com"],"subject":"Hi","status":"failed","attempts":3,"next_attempt_at":null,"last_error":"550","provider_message_id":null,"created_at":1,"updated_at":2,"provider_name":"SES","user_email":"ada@wren.test"}"#.utf8))
         XCTAssertEqual(queued.lastError, "550")
+        XCTAssertTrue(queued.canRetry)
+        let cancellations = try JSONDecoder().decode([AdminQueued].self, from: Data(#"""
+        [{"id":1,"status":"cancelled","recipients":[],"cancelled_by":"sender","canRetry":false},
+         {"id":2,"status":"cancelled","recipients":[],"cancelled_by":"admin","canRetry":true},
+         {"id":3,"status":"cancelled","recipients":[]}]
+        """#.utf8))
+        XCTAssertEqual(cancellations.map(\.canRetry), [false, true, false])
+        XCTAssertEqual(cancellations.first?.cancelledBy, "sender")
         XCTAssertEqual(wrenDate(1_000), Date(timeIntervalSince1970: 1))
     }
 }

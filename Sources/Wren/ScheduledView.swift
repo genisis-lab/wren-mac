@@ -54,6 +54,10 @@ struct ScheduledView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text((s.subject ?? "").isEmpty ? "(No Subject)" : s.subject!).font(.body.weight(.semibold)).lineLimit(1)
                 Text(to.isEmpty ? "No Recipients" : "To " + to).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                if let recurrence = s.recurrence {
+                    Label("Repeats \(recurrence)", systemImage: "repeat")
+                        .font(.subheadline)
+                }
                 if let at = s.sendAt {
                     Label(at.formatted(date: .abbreviated, time: .shortened), systemImage: "clock")
                         .font(.subheadline)
@@ -65,8 +69,8 @@ struct ScheduledView: View {
                 ProgressView().controlSize(.small)
             } else {
                 Button("Edit") { cancel(item, edit: true) }
-                    .help("Stop it and open it to change")
-                Button("Don’t Send") { cancel(item, edit: false) }
+                    .help(s.recurrence == nil ? "Stop it and open it to change" : "Stop all repeats and open the message to edit")
+                Button(s.recurrence == nil ? "Don’t Send" : "Stop Repeats") { cancel(item, edit: false) }
                     .help("Stop it; it goes back to Drafts")
             }
         }

@@ -36,8 +36,14 @@ private struct SearchOptionsForm: View {
                 TextField("From", text: $fields.from)
                 TextField("To", text: $fields.to)
                 TextField("Subject", text: $fields.subject)
+                TextField("Delivered to", text: $fields.deliveredTo)
+                TextField("Attachment filename", text: $fields.filename)
                 TextField("Has the words", text: $fields.words)
                 TextField("Doesn’t have", text: $fields.without)
+                TextField("Other search terms", text: $fields.other)
+                Picker("Category", selection: $fields.category) {
+                    ForEach(SearchFields.categories, id: \.self) { Text($0.title).tag($0.value) }
+                }
                 Picker("Date within", selection: $fields.within) {
                     ForEach(SearchFields.spans, id: \.self) { Text($0.title).tag($0.value) }
                 }
@@ -45,10 +51,15 @@ private struct SearchOptionsForm: View {
                     ForEach(SearchFields.places, id: \.self) { Text($0.title).tag($0.value) }
                 }
                 Toggle("Has attachment", isOn: $fields.hasAttachment)
+                Toggle("Has package", isOn: $fields.hasPackage)
             }
             .formStyle(.columns)
-            Button("Search") { search(fields.query) }
-                .keyboardShortcut(.defaultAction)
+            HStack {
+                if fields.tooManyTerms { Text("Limit your search to 24 terms.").foregroundStyle(.secondary) }
+                Button("Search") { search(fields.query) }
+                    .disabled(fields.tooManyTerms)
+                    .keyboardShortcut(.defaultAction)
+            }
         }
         .padding(20)
         .frame(width: 380)

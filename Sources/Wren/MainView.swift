@@ -82,6 +82,7 @@ struct Sidebar: View {
     private let state = SidebarState.shared
     /// The last selection came from a Favorites row (see SidebarItem).
     @State private var fromFavorites = false
+    @State private var showingOutbox = false
 
     /// The list selects SidebarItems; this maps them to and from the store's MailboxRef.
     private var selection: Binding<SidebarItem?> {
@@ -133,9 +134,16 @@ struct Sidebar: View {
                     }
                 }
             }
+            Button {
+                showingOutbox = true
+            } label: {
+                Label("Outbox", systemImage: "tray.and.arrow.up")
+            }
+            .buttonStyle(.plain)
             SavedSearchesSection()
         }
         .listStyle(.sidebar)
+        .sheet(isPresented: $showingOutbox) { OutboxView() }
         .safeAreaInset(edge: .bottom) {
             VStack(spacing: 0) {
                 if let pending = store.pendingSend { UndoSendBar(pending: pending) }
@@ -405,6 +413,7 @@ struct MailboxRow: View {
         case "flagged": "star"
         case "important": "flag"
         case "all": "tray.full"
+        case "waiting": "alarm"
         case "scheduled": "clock"
         case "archive": "archivebox"
         case "drafts": "doc"

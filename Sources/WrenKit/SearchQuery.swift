@@ -4,9 +4,9 @@ import WrenEngine
 /// A search typed as on Wren on the web, as a JMAP Email/query filter: plain words, from: to: cc: bcc: subject:
 /// label: in: is: has: before: after: older_than: newer_than: larger: smaller:, quotes around words that go together
 /// ("Ada Lovelace"), and a leading "-" to leave out what matches. The search is read in Rust (engine/search), by the
-/// same code the web's server runs as WebAssembly, so a search means the same in both. The few words Wren can't
-/// search by over JMAP (deliveredto:, category:, filename:, has:package) are listed in `unsupported` instead of being
-/// searched for. Each word adds at most three parameters to the query, and only the first 24 count (as on the web),
+/// same code the web's server runs as WebAssembly. Pass each account's advertised features so a server that
+/// lacks a condition won't silently return broader results or apply bulk actions to them.
+/// Each word adds at most three parameters to the query, and only the first 24 count (as on the web),
 /// so a search stays under the server's limit of 90.
 public struct SearchQuery: Sendable, Equatable {
     /// The Email/query filter; nil when there's nothing to search for.
@@ -22,7 +22,7 @@ public struct SearchQuery: Sendable, Equatable {
     static let nothing: JSON = ["inMailbox": "L0C0"]
 
     /// `mailboxes` are the account's (for in: and label:); `now` is what older_than: and newer_than: count back from.
-    public init(_ text: String, mailboxes: [Mailbox], now: Date = .now) {
+    public init(_ text: String, mailboxes: [Mailbox], now: Date = .now, features: Set<String> = [Feature.categories, Feature.searchFilters]) {
         var conditions: [JSON] = []
         var words: [String] = []
         func add(_ condition: JSON, _ negate: Bool) {
@@ -38,7 +38,15 @@ public struct SearchQuery: Sendable, Equatable {
             let negate = part.negate
             switch part.term {
             case .text(let value):
-                if negate { add(["text": .string(value)], true) } else { words.append(value) }
+                if value.contains(where: \.isWhitespace) {
+                    // JMAP text splits a phrase into words and loses adjacency.
+                    guard features.contains(Feature.searchFilters) else { unsupported.append(part.typed); continue }
+                    add(["phrase": .string(value)], negate)
+                } else if negate {
+                    add(["text": .string(value)], true)
+                } else {
+                    words.append(value)
+                }
             case .from(let value): add(["from": .string(value)], negate)
             case .cc(let value): add(["cc": .string(value)], negate)
             case .bcc(let value): add(["bcc": .string(value)], negate)
@@ -73,11 +81,28 @@ public struct SearchQuery: Sendable, Equatable {
                 // The web finds mail bigger than the size; JMAP's minSize is "at least".
                 add(["minSize": .number(Double(bytes + 1))], negate)
             case .smaller(let bytes): add(["maxSize": .number(Double(bytes))], negate)
-            case .deliveredTo, .filename, .category, .hasPackage:
-                unsupported.append(part.typed)
+            case .category(let name):
+                guard features.contains(Feature.categories) else { unsupported.append(part.typed); continue }
+                add(["primary", "updates", "promotions"].contains(name) ? ["category": .string(name)] : Self.nothing, negate)
+            case .deliveredTo(let value):
+                guard features.contains(Feature.searchFilters) else { unsupported.append(part.typed); continue }
+                add(["deliveredTo": .string(value)], negate)
+            case .filename(let value):
+                guard features.contains(Feature.searchFilters) else { unsupported.append(part.typed); continue }
+                add(["filename": .string(value)], negate)
+            case .hasPackage:
+                guard features.contains(Feature.searchFilters) else { unsupported.append(part.typed); continue }
+                add(["hasPackage": true], negate)
             }
         }
-        if !words.isEmpty { conditions.append(["text": .string(words.joined(separator: " "))]) }
+        guard unsupported.isEmpty else {
+            filter = Self.nothing
+            return
+        }
+        // Wren takes twelve words per JMAP text condition, up to 24 per search.
+        for i in stride(from: 0, to: words.count, by: 12) {
+            conditions.append(["text": .string(words[i...].prefix(12).joined(separator: " "))])
+        }
         filter = conditions.count > 1 ? ["operator": "AND", "conditions": .array(conditions)] : conditions.first
     }
 
@@ -111,6 +136,12 @@ public struct SearchFields: Sendable, Equatable {
     public var from = ""
     public var to = ""
     public var subject = ""
+    public var deliveredTo = ""
+    public var filename = ""
+    public var category = ""
+    public var hasPackage = false
+    /// Negated operators, repeats, and other terms without their own control.
+    public var other = ""
     /// Has the words.
     public var words = ""
     /// Doesn't have: each word is left out.
@@ -125,22 +156,36 @@ public struct SearchFields: Sendable, Equatable {
 
     /// What a search already says, to start the panel from it.
     public init(parsing query: String) {
-        let tokens = SearchQuery.tokens(query)
-        func value(_ key: String) -> String {
-            tokens.first { $0.key == key && !$0.negate }?.value ?? ""
+        var positive: [String] = [], negative: [String] = [], extra: [String] = []
+        for token in SearchQuery.tokens(query) {
+            guard let key = token.key else {
+                if token.negate { negative.append(String(token.typed.dropFirst())) }
+                else { positive.append(token.typed) }
+                continue
+            }
+            guard !token.negate, !token.value.isEmpty else { extra.append(token.typed); continue }
+            let lower = token.value.lowercased()
+            let place = lower == "all" ? "anywhere" : lower
+            switch key {
+            case "from" where from.isEmpty: from = token.value
+            case "to" where to.isEmpty: to = token.value
+            case "subject" where subject.isEmpty: subject = token.value
+            case "deliveredto" where deliveredTo.isEmpty: deliveredTo = token.value
+            case "filename" where filename.isEmpty: filename = token.value
+            case "category" where category.isEmpty && Self.categories.contains(where: { $0.value == lower }): category = lower
+            case "in" where folder.isEmpty && Self.places.contains(where: { $0.value == place }): folder = place
+            case "newer_than" where within.isEmpty && Self.spans.contains(where: { $0.value == lower }): within = lower
+            case "has" where !hasAttachment && ["attachment", "attachments"].contains(lower): hasAttachment = true
+            case "has" where !hasPackage && ["package", "packages", "tracking"].contains(lower): hasPackage = true
+            default: extra.append(token.typed)
+            }
         }
-        from = value("from")
-        to = value("to")
-        subject = value("subject")
-        // in:all is another name for in:anywhere; a place the panel doesn't offer (in:snoozed) shows as All Mail.
-        let place = value("in").lowercased()
-        let named = place == "all" ? "anywhere" : place
-        folder = Self.places.contains(where: { $0.value == named }) ? named : ""
-        hasAttachment = tokens.contains { $0.key == "has" && $0.value.lowercased().hasPrefix("attachment") && !$0.negate }
-        if let span = tokens.first(where: { $0.key == "newer_than" && !$0.negate })?.value, Self.spans.contains(where: { $0.value == span }) { within = span }
-        words = tokens.filter { $0.key == nil && !$0.negate }.map { $0.value.contains(" ") ? "\"\($0.value)\"" : $0.value }.joined(separator: " ")
-        without = tokens.filter { $0.key == nil && $0.negate }.map(\.value).joined(separator: " ")
+        words = positive.joined(separator: " ")
+        without = negative.joined(separator: " ")
+        other = extra.joined(separator: " ")
     }
+
+    public var tooManyTerms: Bool { SearchQuery.tokens(query).count > 24 }
 
     /// The search these fields make, in the web's words.
     public var query: String {
@@ -149,12 +194,17 @@ public struct SearchFields: Sendable, Equatable {
         if !from.isEmpty { parts.append("from:\(quoted(from))") }
         if !to.isEmpty { parts.append("to:\(quoted(to))") }
         if !subject.isEmpty { parts.append("subject:\(quoted(subject))") }
+        if !deliveredTo.isEmpty { parts.append("deliveredto:\(quoted(deliveredTo))") }
+        if !filename.isEmpty { parts.append("filename:\(quoted(filename))") }
+        if !category.isEmpty { parts.append("category:\(category)") }
         let has = words.trimmingCharacters(in: .whitespaces)
         if !has.isEmpty { parts.append(has) }
-        parts += without.split(whereSeparator: \.isWhitespace).map { "-\($0)" }
+        parts += SearchQuery.tokens(without).map { "-\($0.typed)" }
         if hasAttachment { parts.append("has:attachment") }
+        if hasPackage { parts.append("has:package") }
         if !within.isEmpty { parts.append("newer_than:\(within)") }
         if !folder.isEmpty { parts.append("in:\(folder)") }
+        if !other.isEmpty { parts.append(other) }
         return parts.joined(separator: " ")
     }
 
@@ -170,6 +220,7 @@ public struct SearchFields: Sendable, Equatable {
     }
 
     /// The panel's choices, as the web's.
+    public static let categories = [Choice("Any Category", ""), Choice("Primary", "primary"), Choice("Updates", "updates"), Choice("Promotions", "promotions")]
     public static let spans = [Choice("Any Time", ""), Choice("1 Day", "1d"), Choice("1 Week", "7d"), Choice("1 Month", "1m"), Choice("6 Months", "6m"), Choice("1 Year", "1y")]
     public static let places = [
         Choice("All Mail", ""), Choice("Inbox", "inbox"), Choice("Sent", "sent"), Choice("Drafts", "drafts"), Choice("Archive", "archive"),

@@ -21,7 +21,8 @@ final class SearchQueryTests: XCTestCase {
 
     func testPlainWordsAreOneTextCondition() {
         XCTAssertEqual(filter("quarterly report"), ["text": "quarterly report"])
-        XCTAssertEqual(filter("\"Ada Lovelace\" notes"), ["text": "Ada Lovelace notes"])
+        XCTAssertEqual(filter("\"Ada Lovelace\" notes"), ["operator": "AND", "conditions": [["phrase": "Ada Lovelace"], ["text": "notes"]]])
+        XCTAssertEqual(filter("-\"new budget\""), ["operator": "NOT", "conditions": [["phrase": "new budget"]]])
         XCTAssertNil(filter("   "))
         XCTAssertNil(filter(""))
     }
@@ -115,20 +116,56 @@ final class SearchQueryTests: XCTestCase {
         XCTAssertEqual(filter("larger:999999999999g"), ["minSize": .number(1e15 + 1)])
     }
 
-    func testWhatCantBeSearchedIsSaid() {
-        let q = SearchQuery("deliveredto:me@example.com category:promotions has:package filename:pdf has:drive report", mailboxes: boxes)
+    func testWrenSearchFilters() {
+        XCTAssertEqual(filter("deliveredto:shop+news@example.org"), ["deliveredTo": "shop+news@example.org"])
+        XCTAssertEqual(filter("category:promotions"), ["category": "promotions"])
+        XCTAssertEqual(filter("category:forums"), ["category": "updates"])
+        XCTAssertEqual(filter("filename:\"Invoice %_.pdf\""), ["filename": "Invoice %_.pdf"])
+        XCTAssertEqual(filter("has:package"), ["hasPackage": true])
+        XCTAssertEqual(filter("-has:tracking"), ["operator": "NOT", "conditions": [["hasPackage": true]]])
+        XCTAssertEqual(filter("-filename:pdf"), ["operator": "NOT", "conditions": [["filename": "pdf"]]])
+    }
+
+    func testNoBroaderResultsOnOlderServers() {
+        let q = SearchQuery("deliveredto:me@example.com category:promotions has:package filename:pdf report", mailboxes: boxes, features: [])
         XCTAssertEqual(q.unsupported, ["deliveredto:me@example.com", "category:promotions", "has:package", "filename:pdf"])
-        XCTAssertEqual(q.filter, ["text": "report"])
+        XCTAssertEqual(q.filter, SearchQuery.nothing)
+        let older = SearchQuery("category:updates -has:package", mailboxes: boxes, features: [Feature.categories])
+        XCTAssertEqual(older.unsupported, ["-has:package"])
+        XCTAssertEqual(older.filter, SearchQuery.nothing)
+        XCTAssertEqual(SearchQuery("category:updates", mailboxes: boxes, features: [Feature.categories]).filter, ["category": "updates"])
+        XCTAssertEqual(SearchQuery("\"two words\"", mailboxes: boxes, features: []).unsupported, ["\"two words\""])
+    }
+
+    func testEditingOneFieldPreservesTheOthers() {
+        let typed = "is:unread newer_than:7d filename:\"May 50%_off.pdf\" -has:attachment -from:\"Bob Smith\" -\"two words\" deliveredto:me+shop category:updates has:package"
+        var fields = SearchFields(parsing: typed)
+        XCTAssertEqual(fields.without, "\"two words\"")
+        XCTAssertFalse(fields.hasAttachment)
+        XCTAssertTrue(fields.hasPackage)
+        XCTAssertEqual(fields.filename, "May 50%_off.pdf")
+        XCTAssertEqual(fields.category, "updates")
+        XCTAssertEqual(fields.deliveredTo, "me+shop")
+        XCTAssertEqual(fields.other, "is:unread -has:attachment -from:\"Bob Smith\"")
+        fields.from = "Grace Hopper"
+        XCTAssertEqual(SearchFields(parsing: fields.query), fields)
+        XCTAssertTrue(fields.query.contains("-\"two words\""))
+        let repeated = SearchFields(parsing: "from:ada from:alan newer_than:3d -in:trash")
+        XCTAssertEqual(repeated.other, "from:alan newer_than:3d -in:trash")
+        XCTAssertEqual(SearchFields(parsing: repeated.query), repeated)
     }
 
     func testUnknownKeysAreSearchedAsWords() {
-        XCTAssertEqual(filter("foo:bar"), ["text": "foo bar"])
+        XCTAssertEqual(filter("foo:bar"), ["phrase": "foo bar"])
     }
 
     func testLongSearchesAreCutShortLikeOnTheWeb() {
         // Three parameters each at most, so 24 stay well under the server's 90.
         let text = (1...30).map { "to:p\($0)@example.com" }.joined(separator: " ")
         XCTAssertEqual(filter(text)?["conditions"]?.array?.count, 24)
+        XCTAssertTrue(SearchFields(parsing: text).tooManyTerms)
+        XCTAssertEqual(filter("one two three four five six seven eight nine ten eleven twelve thirteen"),
+                       ["operator": "AND", "conditions": [["text": "one two three four five six seven eight nine ten eleven twelve"], ["text": "thirteen"]]])
     }
 
     func testOptionsPanelReadsAndWritesSearches() {

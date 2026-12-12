@@ -76,8 +76,10 @@ struct ConversationList: View {
     private var subtitle: String {
         if !store.search.isEmpty {
             let found = store.total == 1 ? "1 result" : "\(store.total.formatted()) results"
-            // Words Wren can't search by aren't searched for, so it says so.
-            return store.unsearchable.isEmpty ? found : "\(found) · Can’t search by \(store.unsearchable.joined(separator: ", "))"
+            return store.unsearchable.isEmpty ? found : "\(found) · Some accounts skipped. Can’t search by \(store.unsearchable.joined(separator: ", "))"
+        }
+        if store.selectedMailbox == .allInboxes, store.inboxLogin != nil, store.listFilter == .none {
+            return store.total == 1 ? "1 conversation" : "\(store.total.formatted()) conversations"
         }
         let unread = store.mailbox(store.selectedMailbox)?.unreadThreads ?? 0
         if store.listFilter != .none { return store.listFilter.subtitle(total: store.total) }
@@ -346,6 +348,8 @@ struct ConversationRow: View {
         var parts: [String] = []
         if summary.unread { parts.append("Unread") }
         if summary.starred { parts.append("Starred") }
+        if email.pinned == true { parts.append("Pinned") }
+        if let at = email.followUpAt { parts.append("Remind me if no reply by \(at.formatted())") }
         if summary.important { parts.append("Important") }
         let names = summary.names.map(\.name).joined(separator: ", ")
         if names.isEmpty {
@@ -654,7 +658,9 @@ private struct EmptyListView: View {
     @Environment(MailStore.self) private var store
 
     var body: some View {
-        if !store.search.isEmpty {
+        if store.selectedMailbox == .allInboxes, store.combinedLogins.contains(where: { $0.problem != nil }) {
+            ContentUnavailableView("Some mail is unavailable", systemImage: "wifi.exclamationmark")
+        } else if !store.search.isEmpty {
             ContentUnavailableView.search(text: store.search)
         } else if store.listFilter != .none {
             ContentUnavailableView(store.listFilter.emptyTitle, systemImage: "tray")

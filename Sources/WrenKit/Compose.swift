@@ -64,6 +64,8 @@ public struct Draft: Codable, Hashable, Sendable, Identifiable {
     public var pictures: [File]?
     /// Send as a private link that stops working after 1, 7 or 30 days (Wren's extension).
     public var privateLinkDays: Int?
+    /// A reminder requested while writing this message. It starts only once the message goes out.
+    public var followUpAt: Date?
     /// Encrypt or sign with PGP when sent. Optional so drafts kept by older versions still open.
     public var encrypt: Bool?
     public var sign: Bool?
@@ -119,7 +121,7 @@ public struct Draft: Codable, Hashable, Sendable, Identifiable {
 
     /// The Email/set create object for this draft. Addresses that don't parse yet are left out rather than
     /// losing the draft (sending checks `recipients` first).
-    public func emailObject(from identity: Identity, draftsMailbox: String) throws -> JSON {
+    public func emailObject(from identity: Identity, draftsMailbox: String, supportsReminders: Bool = false) throws -> JSON {
         var o: [String: JSON] = [
             "mailboxIds": [draftsMailbox: true],
             "keywords": ["$draft": true, "$seen": true],
@@ -149,6 +151,7 @@ public struct Draft: Codable, Hashable, Sendable, Identifiable {
                 for key in ["textBody", "htmlBody", "attachments"] { o.removeValue(forKey: key) }
             }
         }
+        if supportsReminders, let followUpAt { o["draftFollowUpAt"] = .string(utcDate(followUpAt)) }
         if let inReplyTo { o["inReplyTo"] = .array(inReplyTo.map(JSON.string)) }
         if let references { o["references"] = .array(references.map(JSON.string)) }
         return .object(o)
@@ -271,6 +274,9 @@ public struct Draft: Codable, Hashable, Sendable, Identifiable {
         d.body = email.text
         d.html = email.html
         (d.pictures, d.files) = File.split(email)
+        d.inReplyTo = email.inReplyTo
+        d.references = email.references
+        d.followUpAt = email.draftFollowUpAt
         d.replaces = email.id
         return d
     }

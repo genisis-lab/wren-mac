@@ -222,6 +222,7 @@ public struct Email: Codable, Hashable, Sendable, Identifiable {
     public var preview: String?
     public var hasAttachment: Bool?
     public var messageId: [String]?
+    public var inReplyTo: [String]?
     public var references: [String]?
     public var textBody: [BodyPart]?
     public var htmlBody: [BodyPart]?
@@ -242,6 +243,8 @@ public struct Email: Codable, Hashable, Sendable, Identifiable {
     /// The inbox tab it's in: "primary", "updates" or "promotions".
     public var category: String?
     /// Its conversation is muted; "remind me if no reply" is set on it (for when).
+    public var pinned: Bool?
+    public var draftFollowUpAt: Date?
     public var muted: Bool?
     public var followUpAt: Date?
     /// Mail you sent, back in the Inbox because nobody replied.
@@ -256,6 +259,8 @@ public struct Email: Codable, Hashable, Sendable, Identifiable {
     public var spamScore: Double?
     public var deliveredTo: String?
     public var sentBy: EmailAddress?
+    /// Shared conversation assignment or resolution. Notes never enter the mail cache.
+    public var teamLabel: String?
     /// Sent as a private link: for how many days, and until when.
     public var privateLink: PrivateLinkInfo?
 
@@ -308,15 +313,20 @@ public struct PrivateLinkInfo: Codable, Hashable, Sendable {
 
 /// What a Wren server shares with apps beyond JMAP (its extension's `features`).
 public enum Feature {
+    public static let recurringSend = "recurringSend"
     public static let images = "images"
     public static let avatars = "avatars"
     public static let categories = "categories"
+    public static let searchFilters = "searchFilters"
     public static let labelColors = "labelColors"
     public static let threadActions = "threadActions"
+    public static let team = "team"
     public static let safety = "safety"
     public static let codes = "codes"
     public static let privateLinks = "privateLinks"
     public static let nudges = "nudges"
+    public static let pins = "pins"
+    public static let waiting = "waiting"
     public static let report = "report"
     public static let sendNow = "sendNow"
     public static let retry = "retry"
@@ -336,10 +346,13 @@ public enum Feature {
 
     /// What the list asks for of each message, beyond `listProperties`.
     public static func listProperties(_ features: Set<String>) -> [String] {
-        (features.contains(categories) ? ["category"] : [])
+        var properties = (features.contains(categories) ? ["category"] : [])
             + (features.contains(threadActions) ? ["muted", "followUpAt"] : [])
             + (features.contains(nudges) ? ["nudged"] : [])
             + (features.contains(codes) ? ["code"] : [])
+        if features.contains(pins) { properties.append("pinned") }
+        return properties
+            + (features.contains(team) ? ["teamLabel"] : [])
     }
 
     /// What the reader asks for of each message, beyond `fullProperties`.
@@ -348,6 +361,7 @@ public enum Feature {
             + (features.contains(images) ? ["images"] : [])
             + (features.contains(safety) ? ["spoofWarning", "authResults", "spamScore", "deliveredTo", "sentBy"] : [])
             + (features.contains(privateLinks) ? ["privateLink"] : [])
+            + (features.contains(waiting) ? ["draftFollowUpAt"] : [])
     }
 }
 

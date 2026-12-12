@@ -477,9 +477,15 @@ public struct AdminQueued: Decodable, Sendable, Identifiable {
     public var updatedAt: Double?
     public var provider: String?
     public var userEmail: String?
+    public var cancelledBy: String?
+    private var retryAllowed: Bool?
+
+    /// Servers predating cancellation history cannot tell which messages a sender withdrew.
+    public var canRetry: Bool { retryAllowed ?? (status == "failed") }
 
     enum CodingKeys: String, CodingKey {
         case id, kind, recipients, subject, status, attempts
+        case cancelledBy = "cancelled_by", retryAllowed = "canRetry"
         case from = "mail_from", lastError = "last_error", updatedAt = "updated_at", provider = "provider_name", userEmail = "user_email"
     }
 }

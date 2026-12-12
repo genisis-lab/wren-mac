@@ -126,6 +126,23 @@ struct RowExtras: View {
     let email: Email
 
     var body: some View {
+        if email.pinned == true {
+            Image(systemName: "pin.fill").foregroundStyle(Color.accentColor).help("Pinned")
+        }
+        if let reminder = email.followUpAt {
+            Label(ListDate.short(reminder), systemImage: "alarm")
+                .font(.caption).foregroundStyle(Color.accentColor)
+                .help("Remind me if no reply by \(reminder.formatted())")
+        }
+        if let team = email.teamLabel {
+            Text(team)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(Color.accentColor)
+                .lineLimit(1)
+                .padding(.horizontal, 5)
+                .background(Color.accentColor.opacity(0.12), in: Capsule())
+                .help(team)
+        }
         if email.nudged == true { NudgeChip(sent: email.receivedAt) }
         if let code = email.code, !code.isEmpty { CodeChip(code: code) }
         ParcelChip(threadId: email.threadId)

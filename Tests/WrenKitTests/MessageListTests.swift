@@ -231,6 +231,42 @@ final class MessageListTests: XCTestCase {
         XCTAssertThrowsError(try Responses(body))
     }
 
+    func testOlderConversationsRespectGetLimit() async throws {
+        let client = JMAPClient(server: URL(string: "https://mail.test")!, username: "ada@wren.test", password: "wren_app", http: Mock.session)
+        nonisolated(unsafe) var positions: [Int] = []
+        Mock.handler = { request in
+            if request.url?.path == "/jmap/session" {
+                return [
+                    "apiUrl": "https://mail.test/jmap/api", "downloadUrl": "", "uploadUrl": "", "username": "ada@wren.test",
+                    "capabilities": [Capability.core: [:], Capability.mail: [:]],
+                    "accounts": ["u1": ["name": "ada@wren.test", "isPersonal": true, "accountCapabilities": [Capability.mail: [:]]]],
+                ]
+            }
+            let body = try JSONDecoder().decode(JSON.self, from: Mock.body(of: request))
+            let args = try XCTUnwrap(body["methodCalls"]?.array?.first?.array?[1])
+            let start = try XCTUnwrap(args["position"]?.int)
+            let count = try XCTUnwrap(args["limit"]?.int)
+            positions.append(start)
+            XCTAssertLessThanOrEqual(count, 500)
+            XCTAssertEqual(args["filter"]?["notKeyword"], "$seen")
+            let ids = (start..<(start + count)).map { JSON.string("M\($0)") }
+            let emails = (start..<(start + count)).map { i -> JSON in
+                ["id": .string("M\(i)"), "threadId": .string("T\(i)"), "mailboxIds": ["inbox": true], "keywords": [:]]
+            }
+            return ["methodResponses": [
+                ["Email/query", ["ids": .array(ids), "total": 510], "0"],
+                ["Email/get", ["list": .array(emails)], "1"],
+                ["Thread/get", ["list": []], "2"],
+                ["Email/get", ["list": []], "3"],
+            ]]
+        }
+        let page = try await client.conversations(account: "u1", mailbox: "inbox", unreadOnly: true, limit: 501)
+        XCTAssertEqual(positions, [0, 500])
+        XCTAssertEqual(page.total, 510)
+        XCTAssertEqual(page.list.count, 501)
+        XCTAssertEqual(page.list.last?.id, "T500")
+    }
+
     func testTooManyMessagesAreAskedForInParts() async throws {
         let client = JMAPClient(server: URL(string: "https://mail.test")!, username: "ada@wren.test", password: "wren_app", http: Mock.session)
         let ids = (1...501).map { "M\($0)" }

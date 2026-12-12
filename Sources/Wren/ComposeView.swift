@@ -17,6 +17,8 @@ struct ComposeView: View {
     @State private var uploading = 0
     @State private var error: String?
     @State private var picking = false
+    @State private var pickingReminder = false
+    @State private var reminderTime = SnoozeTime.pickStart()
     /// What the file panel is for: pictures to put in the text (Insert Picture…), or files to attach.
     @State private var picturesOnly = false
     @State private var scheduling = false
@@ -172,8 +174,11 @@ struct ComposeView: View {
         }
         .fileImporter(isPresented: $picking, allowedContentTypes: pickable, allowsMultipleSelection: true) { picked($0) }
         .sheet(isPresented: $scheduling) {
-            ScheduleSheet(date: $sendAt) { send(at: sendAt) }
+            ScheduleSheet(date: $sendAt, allowRepeat: store.canRepeat(draft) && !usesPGP && draft.privateLinkDays == nil && draft.followUpAt == nil) { recurrence in
+                send(at: sendAt, recurrence: recurrence)
+            }
         }
+        .sheet(isPresented: $pickingReminder) { reminderSheet }
         .sheet(isPresented: $namingReply) {
             NameReplySheet(name: replyName) { await saveReply($0) }
         }
@@ -196,7 +201,7 @@ struct ComposeView: View {
             if !Task.isCancelled { missingKeys = missing }
         }
         .confirmationDialog(checking?.title ?? "", isPresented: Binding(get: { checking != nil }, set: { if !$0 { checking = nil } }), titleVisibility: .visible, presenting: checking) { check in
-            Button(check.sendLabel) { send(at: check.date, checked: true) }
+            Button(check.sendLabel) { send(at: check.date, recurrence: check.recurrence, checked: true) }
             if check.attachment { Button("Attach Files…") { openFilePanel(pictures: false) } }
             Button("Cancel", role: .cancel) {}
         } message: { check in
@@ -240,9 +245,47 @@ struct ComposeView: View {
             .onChange(of: store.connections) { Task { await autosave() } }
     }
 
+    private var reminderSheet: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("Remind me if no reply by").font(.headline)
+            DatePicker("Reminder", selection: $reminderTime, in: SnoozeTime.earliestPick()..., displayedComponents: [.date, .hourAndMinute])
+                .datePickerStyle(.graphical)
+                .labelsHidden()
+            HStack {
+                Spacer()
+                Button("Cancel", role: .cancel) { pickingReminder = false }.keyboardShortcut(.cancelAction)
+                Button("Remind Me") { draft.followUpAt = reminderTime; pickingReminder = false }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(!SnoozeTime.canPick(reminderTime))
+            }
+        }
+        .padding(20)
+        .frame(width: 320)
+    }
+
+    private var reminderMenu: some View {
+        Menu {
+            ForEach(FollowUpTime.choices(), id: \.title) { choice in
+                Button(choice.title) { draft.followUpAt = choice.date }
+            }
+            Button("By…") {
+                reminderTime = max(draft.followUpAt ?? SnoozeTime.pickStart(), SnoozeTime.earliestPick())
+                pickingReminder = true
+            }
+            if draft.followUpAt != nil {
+                Divider()
+                Button("Remove Reminder") { draft.followUpAt = nil }
+            }
+        } label: {
+            Label("Remind Me If No Reply", systemImage: draft.followUpAt == nil ? "alarm" : "alarm.fill")
+        }
+        .help("Remind me if no reply")
+    }
+
     /// Private link, Encrypt and Sign: Wren's own options, for accounts on a server that has them.
     @ViewBuilder
     private var wrenOptions: some View {
+        if store.supportsReminders(draft) { reminderMenu }
         Menu {
             Picker("Send as Private Link", selection: $draft.privateLinkDays) {
                 Text("Off").tag(Int?.none)
@@ -289,6 +332,9 @@ struct ComposeView: View {
         if let replyNote { note(replyNote, "doc.text") }
         if !mayWrite {
             note("You can read this shared mailbox, but not send from it.", "lock", .orange)
+        }
+        if let at = draft.followUpAt, store.supportsReminders(draft) {
+            note("Remind me if no reply by \(at.formatted()).", "alarm")
         }
         if let days = draft.privateLinkDays {
             note("Sends as a private link that stops working after \(days == 1 ? "1 day" : "\(days) days").", "link")
@@ -629,7 +675,16 @@ struct ComposeView: View {
         }
     }
 
-    private func send(at date: Date?, checked: Bool = false) {
+    private func confirmDuplicateReply(_ detail: String?) -> Bool {
+        let alert = NSAlert()
+        alert.messageText = "Send another reply?"
+        alert.informativeText = detail ?? "A teammate already replied. Your reply is saved in Drafts."
+        alert.addButton(withTitle: "Keep Editing")
+        alert.addButton(withTitle: "Send Anyway")
+        return alert.runModal() == .alertSecondButtonReturn
+    }
+
+    private func send(at date: Date?, recurrence: String? = nil, checked: Bool = false) {
         do {
             guard try !draft.recipients.isEmpty else {
                 error = "Add someone to send this to."
@@ -639,9 +694,13 @@ struct ComposeView: View {
             self.error = error.localizedDescription
             return
         }
+        if let at = draft.followUpAt, at <= (date ?? .now), store.supportsReminders(draft) {
+            error = "Choose a reminder after the message will be sent."
+            return
+        }
         // Mail's reminders (Settings → General).
         if !checked {
-            var check = SendCheck(date: date)
+            var check = SendCheck(date: date, recurrence: recurrence)
             if warnBeforeSending {
                 check.attachment = draft.forgotAttachment
                 check.noSubject = draft.subject.trimmingCharacters(in: .whitespaces).isEmpty
@@ -672,15 +731,28 @@ struct ComposeView: View {
                 saved = draft
                 copy.saved = copied
                 copy.latest = draft
-                try await store.send(outgoing, savedAs: copied.id, at: date, undo: draft)
+                do {
+                    try await store.send(outgoing, savedAs: copied.id, at: date, undo: draft, recurrence: recurrence)
+                } catch JMAPError.notSaved("teamReply", let detail) {
+                    guard confirmDuplicateReply(detail) else {
+                        busy = false
+                        return
+                    }
+                    try await store.send(outgoing, savedAs: copied.id, at: date, undo: draft, recurrence: recurrence, confirmTeamReply: true)
+                }
                 done = true
                 dismiss()
             } catch {
-                if MailStore.isOffline(error), let waiting {
+                if MailStore.isOffline(error), recurrence != nil {
+                    self.error = "Couldn’t confirm the repeating send. Check Scheduled when back online before trying again."
+                } else if MailStore.isOffline(error), let waiting {
                     // As on the web: it waits on this Mac and goes as soon as Wren can be reached (the sidebar says so).
-                    store.queueSend(waiting, at: date, savedAs: savedAs)
-                    done = true
-                    dismiss()
+                    if store.queueSend(waiting, at: date, savedAs: savedAs) {
+                        done = true
+                        dismiss()
+                    } else {
+                        self.error = "Couldn’t save this message in Outbox on this Mac. Keep it open and try again when online."
+                    }
                 } else if MailStore.isOffline(error) {
                     // Encrypting needs everyone's keys from Wren, so it can't be done offline.
                     self.error = "You’re offline. Encrypted messages can be sent once you’re back online."
@@ -704,6 +776,7 @@ struct ComposeView: View {
         Task {
             do {
                 try await deletion.value
+                store.outbox.saved(draft)
                 done = true
                 dismiss()
             } catch {
@@ -769,7 +842,11 @@ struct ComposeView: View {
             do {
                 // With Encrypt on, a draft is kept encrypted for you, never as plain text.
                 guard let toSave = try await store.sealed(d, forSending: false) else { return }
-                _ = try await store.save(toSave)
+                do {
+                    _ = try await store.save(toSave)
+                } catch {
+                    if !store.outbox.savePaused(toSave) { throw error }
+                }
             } catch {
                 store.alert = "Your draft couldn’t be saved: \(error.localizedDescription)"
             }
@@ -810,6 +887,7 @@ struct InsertPictureCommand: View {
 /// A question before sending: what the message is missing, or may have wrong.
 struct SendCheck {
     var date: Date?
+    var recurrence: String?
     var attachment = false
     var noSubject = false
     var misspelled = 0
@@ -869,7 +947,9 @@ enum SaveState {
 
 struct ScheduleSheet: View {
     @Binding var date: Date
-    let schedule: () -> Void
+    let allowRepeat: Bool
+    let schedule: (String?) -> Void
+    @State private var recurrence = ""
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -878,13 +958,27 @@ struct ScheduleSheet: View {
             DatePicker("Send at", selection: $date, in: Date.now.addingTimeInterval(60)..., displayedComponents: [.date, .hourAndMinute])
                 .datePickerStyle(.graphical)
                 .labelsHidden()
+            if allowRepeat {
+                Picker("Repeat", selection: $recurrence) {
+                    Text("Never").tag("")
+                    Text("Daily").tag("daily")
+                    Text("Weekly").tag("weekly")
+                    Text("Monthly").tag("monthly")
+                }
+                if !recurrence.isEmpty {
+                    Text("Repeats \(recurrence) at this time (\(TimeZone.current.identifier)) until stopped in Scheduled." + (recurrence == "monthly" ? " Shorter months use the last day." : ""))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
             HStack {
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
                 Button("Schedule") {
                     dismiss()
-                    schedule()
+                    schedule(allowRepeat && !recurrence.isEmpty ? recurrence : nil)
                 }
                 .keyboardShortcut(.defaultAction)
             }

@@ -13,7 +13,7 @@ let idsPerSet = 500
 /// What the reader needs of each message (and the invitation in it, from a server with Wren's extension).
 let fullProperties = [
     "threadId", "mailboxIds", "keywords", "from", "to", "cc", "bcc", "replyTo", "subject", "receivedAt", "preview", "hasAttachment",
-    "messageId", "references", "textBody", "htmlBody", "attachments", "bodyValues", "blobId",
+    "messageId", "inReplyTo", "references", "textBody", "htmlBody", "attachments", "bodyValues", "blobId",
 ]
 
 extension JMAPClient {
@@ -61,6 +61,27 @@ extension JMAPClient {
     /// With `mailbox` nil, every mailbox but the ones in `excluding` (searching all mail, leaving out Trash and Junk).
     public func conversations(account: String, mailbox: String?, excluding: [String] = [], keyword: String? = nil, search: JSON? = nil, unreadOnly: Bool = false, category: String? = nil, nudged: Bool = false, extra: [JSON] = [], sort: JSON = [["property": "receivedAt", "isAscending": false]], limit: Int) async throws -> (list: [Conversation], total: Int) {
         let filter = Self.listFilter(mailbox: mailbox, excluding: excluding, keyword: keyword, unreadOnly: unreadOnly, search: search, category: category, nudged: nudged, extra: extra)
+        // The query can return more ids than a single Email/get accepts. Keep each
+        // request inside maxObjectsInGet, even after scrolling past 500 rows.
+        var list: [Conversation] = []
+        var seen = Set<String>()
+        var position = 0
+        var total = 0
+        repeat {
+            try Task.checkCancellation()
+            let count = min(idsPerGet, max(0, limit - position))
+            let page = try await conversationPage(account: account, filter: filter, sort: sort,
+                                                  includeSnippets: search != nil, position: position, limit: count)
+            total = page.total
+            list += page.list.filter { seen.insert($0.id).inserted }
+            position += page.list.count
+            if page.list.isEmpty || page.list.count < count { break }
+        } while position < min(limit, total)
+        return (list, total)
+    }
+
+    private func conversationPage(account: String, filter: JSON, sort: JSON, includeSnippets: Bool, position: Int,
+                                  limit: Int) async throws -> (list: [Conversation], total: Int) {
         let a = JSON.string(account)
         // When snoozed mail comes back, from a server with the snooze extension (naming a property a server
         // doesn't know fails the request).
@@ -70,7 +91,7 @@ extension JMAPClient {
         var calls: [(String, JSON)] = [
             ("Email/query", [
                 "accountId": a, "filter": filter, "sort": sort,
-                "collapseThreads": true, "limit": .number(Double(limit)), "calculateTotal": true,
+                "collapseThreads": true, "position": .number(Double(position)), "limit": .number(Double(limit)), "calculateTotal": true,
             ]),
             ("Email/get", ["accountId": a, "#ids": ["resultOf": "0", "name": "Email/query", "path": "/ids"], "properties": .array(properties)]),
             ("Thread/get", ["accountId": a, "#ids": ["resultOf": "1", "name": "Email/get", "path": "/list/*/threadId"]]),
@@ -79,7 +100,7 @@ extension JMAPClient {
             ("Email/get", ["accountId": a, "#ids": ["resultOf": "2", "name": "Thread/get", "path": "/list/*/emailIds"], "properties": memberProperties]),
         ]
         // A search also asks where each message matched, to mark the words in the list (without the marks if that fails).
-        if search != nil {
+        if includeSnippets {
             calls.append(("SearchSnippet/get", ["accountId": a, "filter": filter, "#emailIds": ["resultOf": "0", "name": "Email/query", "path": "/ids"]]))
         }
         let r = try await call(calls, mayFail: [3, 4])
@@ -334,7 +355,9 @@ extension JMAPClient {
     /// ids: carry on with `Draft.adopt`, or the next save names files that are gone.
     public func save(_ draft: Draft, from identity: Identity, draftsMailbox: String) async throws -> SavedDraft {
         let account = JSON.string(draft.accountId)
-        var args: [String: JSON] = ["accountId": account, "create": ["draft": try draft.emailObject(from: identity, draftsMailbox: draftsMailbox)]]
+        let reminders = try await features(draft.accountId).contains(Feature.waiting)
+        let email = try draft.emailObject(from: identity, draftsMailbox: draftsMailbox, supportsReminders: reminders)
+        var args: [String: JSON] = ["accountId": account, "create": ["draft": email]]
         if let old = draft.replaces { args["destroy"] = [.string(old)] }
         let r = try await call([
             ("Email/set", .object(args)),
@@ -356,8 +379,18 @@ extension JMAPClient {
     /// Returns the submission, which can be cancelled while it's held (`undoStatus` "pending"): a scheduled send, or one
     /// held for a few seconds so it can be undone.
     @discardableResult
-    public func submit(emailId: String, account: String, identity: Identity, recipients: [EmailAddress], sendAt: Date? = nil, privateLinkDays: Int? = nil, draftsMailbox: String, sentMailbox: String) async throws -> Submission {
+    public func submit(emailId: String, account: String, identity: Identity, recipients: [EmailAddress], sendAt: Date? = nil, privateLinkDays: Int? = nil, draftsMailbox: String, sentMailbox: String, followUpAt: Date? = nil, recurrence: String? = nil, confirmTeamReply: Bool = false) async throws -> Submission {
         var submission: [String: JSON] = ["identityId": .string(identity.id), "emailId": .string(emailId)]
+        if let followUpAt, try await features(account).contains(Feature.waiting) {
+            submission["followUpAt"] = .string(utcDate(followUpAt))
+        }
+        if let recurrence {
+            guard try await features(account).contains(Feature.recurringSend) else {
+                throw JMAPError.notSaved("unsupported", "The server doesn’t support repeating mail.")
+            }
+            submission["recurrence"] = ["frequency": .string(recurrence), "timeZone": .string(TimeZone.current.identifier)]
+        }
+        if confirmTeamReply { submission["confirmTeamReply"] = true }
         if let privateLinkDays { submission["privateLinkDays"] = .number(Double(privateLinkDays)) }
         if let sendAt {
             submission["envelope"] = [
@@ -374,16 +407,20 @@ extension JMAPClient {
         ])
         try checkSet(r[0])
         guard let created = r[0]["created"]?["send"], let id = created["id"]?.string else { throw JMAPError.badResponse }
-        return Submission(id: id, emailId: emailId, sendAt: created["sendAt"]?.string.flatMap(parseUTCDate), undoStatus: created["undoStatus"]?.string ?? "final")
+        var sent = Submission(id: id, emailId: emailId, sendAt: created["sendAt"]?.string.flatMap(parseUTCDate), undoStatus: created["undoStatus"]?.string ?? "final")
+        sent.recurrence = recurrence
+        return sent
     }
 
     /// Messages waiting to be sent: scheduled, or held for undo, soonest first, with who they're to and their subject.
     public func pendingSubmissions(account: String) async throws -> [Submission] {
         let a = JSON.string(account)
+        var properties = ["emailId", "threadId", "sendAt", "undoStatus"]
+        if try await features(account).contains(Feature.recurringSend) { properties.append("recurrence") }
         let r = try await call([
             ("EmailSubmission/query", ["accountId": a, "filter": ["undoStatus": "pending"]]),
             ("EmailSubmission/get", ["accountId": a, "#ids": ["resultOf": "0", "name": "EmailSubmission/query", "path": "/ids"],
-                                     "properties": ["emailId", "threadId", "sendAt", "undoStatus"]]),
+                                     "properties": .array(properties.map(JSON.string))]),
             ("Email/get", ["accountId": a, "#ids": ["resultOf": "1", "name": "EmailSubmission/get", "path": "/list/*/emailId"],
                            "properties": ["subject", "to", "cc", "bcc"]]),
         ])
@@ -393,6 +430,7 @@ extension JMAPClient {
             guard let id = s["id"]?.string, let emailId = s["emailId"]?.string else { return nil }
             var sub = Submission(id: id, emailId: emailId, sendAt: s["sendAt"]?.string.flatMap(parseUTCDate), undoStatus: s["undoStatus"]?.string ?? "pending")
             sub.threadId = s["threadId"]?.string
+            sub.recurrence = s["recurrence"]?.string
             if let e = emails[emailId] {
                 sub.subject = e["subject"]?.string
                 sub.to = ["to", "cc", "bcc"].flatMap { (try? (e[$0] ?? []).decode([EmailAddress].self)) ?? [] }
@@ -464,6 +502,7 @@ public struct Submission: Sendable, Hashable, Identifiable {
     public var threadId: String?
     public var sendAt: Date?
     public var undoStatus: String
+    public var recurrence: String?
     public var subject: String?
     public var to: [EmailAddress] = []
 

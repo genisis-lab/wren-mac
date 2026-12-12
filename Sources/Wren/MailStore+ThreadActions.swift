@@ -19,6 +19,11 @@ extension MailStore {
         return !rows.isEmpty && rows.allSatisfy { has(Feature.threadActions, at: place(of: $0.id)) }
     }
 
+    func offersPin(_ ids: Set<String>) -> Bool {
+        guard !ids.isEmpty, !(selectsAll && ids == selectedThreads) else { return false }
+        return ids.allSatisfy { has(Feature.pins, at: place(of: $0)) }
+    }
+
     /// Whether the selection can be merged: two or more conversations, not "select all".
     func canMerge(_ ids: Set<String>) -> Bool { ids.count >= 2 && !(selectsAll && ids == selectedThreads) }
 
