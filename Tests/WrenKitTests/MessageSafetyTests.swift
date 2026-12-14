@@ -10,6 +10,35 @@ final class MessageSafetyTests: XCTestCase {
     }
     private let mine: Set<String> = ["ada@wren.test"]
 
+    func testCachedCodesNeedEvidenceInTheMessage() throws {
+        for (title, preview, code) in [
+            ("Order confirmation #981762", "Payment received", "981762"),
+            ("Sign-in alert", "Safari on macOS, 2605:a200:3000:5bce::1", "2605"),
+            ("Login failed", "Error code: 4821", "4821"),
+            ("Your verification code", "Your verification code\nRequest ID: 903482", "903482"),
+            ("Your verification code", "Code: 123-456-7890", "123456"),
+            ("Your code", "Your verification code is 012345", "12345"),
+            ("Re: Sign-in", "> Your code is 123456", "123456"),
+            ("Sale", "Use promo code 123456 at checkout", "123456"),
+            ("Your code", "Your code is 4821", "not a code"),
+        ] {
+            let e = try email(["subject": .string(title), "preview": .string(preview), "code": .string(code)])
+            XCTAssertNil(e.oneTimeCode, preview)
+        }
+    }
+
+    func testCodesInSubjectPreviewAndFullContents() throws {
+        XCTAssertEqual(try email(["subject": "980708 is your Whop sign-in code", "code": "980708"]).oneTimeCode, "980708")
+        XCTAssertEqual(try email(["subject": "Your verification code", "preview": "Enter 4821 to continue.", "code": "4821"]).oneTimeCode, "4821")
+        XCTAssertEqual(try email(["preview": "Your one-time passcode is 012 345.", "code": "012345"]).oneTimeCode, "012345")
+        var e = try email(["code": "009187", "preview": "Your code is 009187", "htmlBody": [["type": "text/html", "partId": "h", "size": 40]]])
+        e.textBody = [BodyPart(partId: "t", size: 19, type: "text/plain")]
+        e.bodyValues = ["t": BodyValue(value: "Your code is 009187"), "h": BodyValue(value: "<p>Request number 009187</p>")]
+        XCTAssertNil(e.oneTimeCode)
+        e.bodyValues = ["h": BodyValue(value: "<p>OTP: <strong>009-187</strong></p>")]
+        XCTAssertEqual(e.oneTimeCode, "009187")
+    }
+
     func testBannersAndBadges() throws {
         let e = try email(["spoofWarning": true, "authResults": ["spf": "pass", "dkim": "none", "dmarc": "fail", "reasons": "SPF failed"], "spamScore": 6.5,
                            "deliveredTo": "shop@wren.test", "sentBy": ["name": "", "email": "grace@wren.test"]])

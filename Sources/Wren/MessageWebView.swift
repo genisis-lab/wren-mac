@@ -17,9 +17,8 @@ struct MessageWebView: NSViewRepresentable {
 
     let html: String
     let allowRemote: Bool
-    /// When remote pictures come through Wren's picture proxy, the server they come from (`https://host[:port]`):
-    /// only that, `cid:` and `data:` may load as pictures. Nil loads them from anywhere (a server without the proxy).
-    var imageOrigin: String? = nil
+    /// Non-nil on servers with a proxy, even if this email has no signed pictures.
+    var proxy: RemotePictures.Proxy? = nil
     let inline: [BodyPart]
     let download: @MainActor (BodyPart) async throws -> Data
     /// The email shown, so what's selected in it can be quoted in a reply (see `ReaderSelection`).
@@ -53,6 +52,7 @@ struct MessageWebView: NSViewRepresentable {
         config.websiteDataStore = .nonPersistent()
         config.defaultWebpagePreferences.allowsContentJavaScript = false
         config.setURLSchemeHandler(context.coordinator, forURLScheme: "cid")
+        config.setURLSchemeHandler(context.coordinator, forURLScheme: "wren-image")
         // The message's scripts are off; these run in the app's own script world: they colour ordinary mail for dark
         // mode, fit the message to the reader and report its height, mark what Find looks for, and handle links.
         for source in [Self.darkScript, Self.fitScript, Self.findScript, Self.linkScript, Self.selectionScript] {
@@ -261,12 +261,12 @@ struct MessageWebView: NSViewRepresentable {
     /// The page around the message. The Content-Security-Policy is what keeps remote content out: email can add
     /// its own policies, but policies only ever add up, so it can't loosen this one. Wren's <html> always carries
     /// its class and look: a stray <html> tag in the mail only adds attributes that aren't there yet.
-    static func document(_ html: String, allowRemote: Bool, look: Look = .paper, showQuotes: Bool = true, imageOrigin: String? = nil, fontCSS: String = "", quoteCSS: String = "") -> String {
+    static func document(_ html: String, allowRemote: Bool, look: Look = .paper, showQuotes: Bool = true, usesProxy: Bool = false, fontCSS: String = "", quoteCSS: String = "") -> String {
         let remotePolicy: String
-        if let imageOrigin {
+        if usesProxy {
             // Through the proxy nothing else may be fetched from the sender: not pictures, style sheets, fonts or
             // media. The same as with remote content off, but pictures may come from Wren's proxy.
-            remotePolicy = "default-src 'none'; img-src \(imageOrigin) cid: data:; style-src 'unsafe-inline'; font-src data:; form-action 'none'"
+            remotePolicy = "default-src 'none'; img-src wren-image: cid: data:; style-src 'unsafe-inline'; font-src data:; form-action 'none'"
         } else {
             remotePolicy = "script-src 'none'; object-src 'none'; frame-src 'none'; form-action 'none'"
         }
@@ -332,7 +332,7 @@ struct MessageWebView: NSViewRepresentable {
     @MainActor
     final class Coordinator: NSObject, WKNavigationDelegate, WKURLSchemeHandler, WKScriptMessageHandler {
         var parent: MessageWebView
-        private var loaded: (html: String, allowRemote: Bool, look: Look, imageOrigin: String?, style: String)?
+        private var loaded: (html: String, allowRemote: Bool, look: Look, proxy: RemotePictures.Proxy?, style: String)?
         private var stopped = Set<ObjectIdentifier>()
         /// The page has finished loading, what Find last marked in it, and whether its folded quotes show.
         private var ready = false
@@ -345,13 +345,13 @@ struct MessageWebView: NSViewRepresentable {
 
         /// Load the message, unless it's already showing as asked.
         func load(into view: WKWebView) {
-            if let loaded, loaded.html == parent.html, loaded.allowRemote == parent.allowRemote, loaded.look == parent.look, loaded.imageOrigin == parent.imageOrigin, loaded.style == parent.fontCSS + parent.quoteCSS { return }
-            loaded = (parent.html, parent.allowRemote, parent.look, parent.imageOrigin, parent.fontCSS + parent.quoteCSS)
+            if let loaded, loaded.html == parent.html, loaded.allowRemote == parent.allowRemote, loaded.look == parent.look, loaded.proxy == parent.proxy, loaded.style == parent.fontCSS + parent.quoteCSS { return }
+            loaded = (parent.html, parent.allowRemote, parent.look, parent.proxy, parent.fontCSS + parent.quoteCSS)
             ready = false
             found = nil
             pageShowsQuotes = parent.quotesShown
             (view as? MessageWKWebView)?.scrollsSideways = false
-            view.loadHTMLString(MessageWebView.document(parent.html, allowRemote: parent.allowRemote, look: parent.look, showQuotes: pageShowsQuotes, imageOrigin: parent.imageOrigin, fontCSS: parent.fontCSS, quoteCSS: parent.quoteCSS), baseURL: nil)
+            view.loadHTMLString(MessageWebView.document(parent.html, allowRemote: parent.allowRemote, look: parent.look, showQuotes: pageShowsQuotes, usesProxy: parent.proxy != nil, fontCSS: parent.fontCSS, quoteCSS: parent.quoteCSS), baseURL: nil)
         }
 
         /// The page's height in its own (CSS) pixels; on screen it's that times the zoom.
@@ -453,16 +453,25 @@ struct MessageWebView: NSViewRepresentable {
 
         func webView(_ webView: WKWebView, start task: any WKURLSchemeTask) {
             let id = ObjectIdentifier(task)
-            let cid = task.request.url.map { String($0.absoluteString.dropFirst("cid:".count)) }.map { $0.removingPercentEncoding ?? $0 }
-            guard let url = task.request.url, let part = parent.inline.first(where: { $0.cid != nil && $0.cid == cid }) else {
-                task.didFailWithError(URLError(.fileDoesNotExist))
-                return
-            }
-            Task {
+            Task { [parent] in
+                defer { stopped.remove(id) }
+                guard !stopped.contains(id) else { return }
                 do {
-                    let data = try await parent.download(part)
+                    guard let url = task.request.url else { throw URLError(.badURL) }
+                    let data: Data, type: String
+                    if url.scheme == "wren-image" {
+                        guard parent.allowRemote, let proxy = parent.proxy else { throw URLError(.fileDoesNotExist) }
+                        (data, type) = try await proxy.picture(url)
+                    } else {
+                        let cid = String(url.absoluteString.dropFirst("cid:".count))
+                        guard let part = parent.inline.first(where: { $0.cid == (cid.removingPercentEncoding ?? cid) }) else {
+                            throw URLError(.fileDoesNotExist)
+                        }
+                        data = try await parent.download(part)
+                        type = part.type
+                    }
                     guard !stopped.contains(id) else { return }
-                    task.didReceive(URLResponse(url: url, mimeType: part.type, expectedContentLength: data.count, textEncodingName: nil))
+                    task.didReceive(URLResponse(url: url, mimeType: type, expectedContentLength: data.count, textEncodingName: nil))
                     task.didReceive(data)
                     task.didFinish()
                 } catch {

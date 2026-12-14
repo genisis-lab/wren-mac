@@ -363,7 +363,7 @@ struct ConversationRow: View {
         if email.hasAttachment == true { parts.append("Has attachments") }
         if look.inboxChip { parts.append("In Inbox") }
         if email.nudged == true { parts.append(email.receivedAt.map { "No reply, sent \(snoozedText($0))" } ?? "No reply") }
-        if let code = email.code, !code.isEmpty { parts.append("Code \(code)") }
+        if let code = email.oneTimeCode { parts.append("Code \(code)") }
         if !look.labels.isEmpty { parts.append("Labels " + look.labels.map(\.name).joined(separator: ", ")) }
         if let place = look.place { parts.append("In \(place)") }
         parts.append(look.wakes.map { "Comes back \(snoozedText($0))" } ?? look.sends.map { "Goes out \(ListDate.short($0))" } ?? ListDate.short(email.receivedAt))

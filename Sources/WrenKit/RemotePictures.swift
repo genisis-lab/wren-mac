@@ -1,9 +1,65 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 /// Remote pictures shown through Wren's picture proxy, so the sender's server sees Wren fetch them and never the
 /// reader's address. The server lists each picture it will fetch (`Email.images`: original address to proxied
 /// address); anything else is taken out, so nothing loads from the sender directly.
 public enum RemotePictures {
+    /// Proxy responses are same-origin only. The reader has an opaque origin, so give WebKit
+    /// local picture references and fetch only this message's signed URLs outside the page.
+    public struct Proxy: Equatable, Sendable {
+        private let references: [String: String]
+        private let requests: [String: URL]
+
+        public init(_ images: [String: String]?, server: URL) {
+            let origin = RequestOrigin(server: server)
+            var references: [String: String] = [:], requests: [String: URL] = [:]
+            for (original, signed) in images ?? [:] {
+                guard let url = URL(string: signed), origin.allows(url), url.path.hasPrefix("/api/img/") else { continue }
+                let reference = "wren-image:" + Data(signed.utf8).base64EncodedString()
+                references[original] = reference
+                requests[reference] = url
+            }
+            self.references = references
+            self.requests = requests
+        }
+
+        public func rewrite(_ html: String) -> String {
+            RemotePictures.rewrite(html, images: references)
+        }
+
+        private static let session: URLSession = {
+            let configuration = URLSessionConfiguration.ephemeral
+            configuration.httpCookieStorage = nil
+            configuration.urlCredentialStorage = nil
+            return URLSession(configuration: configuration)
+        }()
+
+        public func picture(_ reference: URL) async throws -> (Data, String) {
+            try await picture(reference, using: Self.session)
+        }
+
+        func picture(_ reference: URL, using session: URLSession) async throws -> (Data, String) {
+            guard let url = requests[reference.absoluteString] else { throw URLError(.fileDoesNotExist) }
+            let (data, response) = try await session.data(for: URLRequest(url: url), delegate: ServerRedirects(server: url))
+            guard (response as? HTTPURLResponse)?.statusCode == 200, let type = response.mimeType, type.hasPrefix("image/") else {
+                throw URLError(.badServerResponse)
+            }
+            return (data, type)
+        }
+    }
+
+    /// A hint for the reader's banner, never the policy that decides what can load.
+    /// Check after removing trackers. Normal links and embedded pictures don't need a prompt.
+    public static func hasRemoteContent(_ html: String) -> Bool {
+        let pattern = #"(?i)(?:(?:\s(?:src|background|poster)|<(?:link|image)\b[^>]*\bhref)\s*=\s*|url\(\s*|@import\s+)["']?\s*(?:https?:)?//|\ssrcset\s*=\s*["']?(?:[^"'>]*[,\s])?(?:https?:)?//"#
+        if html.range(of: pattern, options: .regularExpression) != nil { return true }
+        guard html.contains("&#") || html.contains("&quot;") || html.contains("&apos;") else { return false }
+        return decodeEntities(html).range(of: pattern, options: .regularExpression) != nil
+    }
+
     /// The server's origin (`https://host[:port]`) the proxied addresses live on, and the part of `images` on it.
     /// Nil when there is nothing usable.
     public static func prepare(_ images: [String: String]?) -> (images: [String: String], origin: String)? {
@@ -53,10 +109,10 @@ public enum RemotePictures {
         return String(Character(scalar))
     }
 
-    /// Point every remote picture in `html` at its proxied address (`images`), and take out the ones not in it.
-    /// Looks at `img` src and srcset, `background` attributes, and `url(...)` in style attributes and `<style>`
-    /// blocks. cid:, data: and relative addresses are left alone.
-    public static func rewrite(_ html: String, images: [String: String]) -> String {
+    /// Apply the proxy's allowlist, or, only on a server without a proxy (nil),
+    /// supply https for protocol-relative pictures in the reader's about:blank page.
+    public static func rewrite(_ html: String, images: [String: String]?) -> String {
+        if images == nil, html.range(of: #"(?<!:)//"#, options: .regularExpression) == nil { return html }
         var out = html
         // Style blocks first: their text is CSS as written (no attribute quoting to undo).
         out = replace(out, #"(<style\b[^>]*>)(.*?)(</style\s*>)"#, dotAll: true) { m in
@@ -67,7 +123,7 @@ public enum RemotePictures {
             guard value.range(of: "url(", options: .caseInsensitive) != nil else { return m[0] }
             return m[1] + "\"" + escape(css(value, images)) + "\""
         }
-        out = replace(out, #"(\b(?:srcset|src|background)\s*=\s*)(?:"([^"]*)"|'([^']*)'|([^\s>"']+))"#) { m in
+        out = replace(out, #"(\b(?:srcset|src|background|poster)\s*=\s*)(?:"([^"]*)"|'([^']*)'|([^\s>"']+))"#) { m in
             let name = m[1].lowercased()
             let value = decodeEntities(m[2] + m[3] + m[4])
             if !name.hasPrefix("srcset"), !isRemote(value) { return m[0] }
@@ -83,14 +139,15 @@ public enum RemotePictures {
     }
 
     /// One address: proxied, emptied when it's remote and not in the map, or as it was.
-    private static func address(_ value: String, _ images: [String: String]) -> String {
+    private static func address(_ value: String, _ images: [String: String]?) -> String {
         guard isRemote(value) else { return value }
+        guard let images else { return normalize(value) ?? value }
         guard let key = normalize(value), let proxied = images[key] else { return "" }
         return proxied
     }
 
     /// A srcset: candidates (address and descriptor) kept when local or proxied, dropped otherwise.
-    private static func srcset(_ value: String, _ images: [String: String]) -> String {
+    private static func srcset(_ value: String, _ images: [String: String]?) -> String {
         var kept: [String] = []
         let chars = Array(value)
         var i = 0
@@ -114,12 +171,11 @@ public enum RemotePictures {
     }
 
     /// CSS `url(...)`, with or without quotes: a proxied address, `url("")` when remote and unknown.
-    private static func css(_ text: String, _ images: [String: String]) -> String {
+    private static func css(_ text: String, _ images: [String: String]?) -> String {
         replace(text, #"url\(\s*(['"]?)(.*?)\1\s*\)"#) { m in
             let value = decodeEntities(m[2])
             guard isRemote(value) else { return m[0] }
-            guard let key = normalize(value), let proxied = images[key] else { return "url(\"\")" }
-            return "url(\"\(cssSafe(proxied))\")"
+            return "url(\"\(cssSafe(address(value, images)))\")"
         }
     }
 

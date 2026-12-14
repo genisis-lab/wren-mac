@@ -44,6 +44,26 @@ import WrenKit
         let hits = try JSONDecoder().decode([String: Int].self, from: data)
         precondition(hits["count"] == 0, "An email contacted the remote test server")
         print("Message reader checks passed: content rendered; scripts, remote resources, refresh and forms blocked.")
+        // Simulate clicking Load All Remote Content in the same reader. Only the signed
+        // picture should become visible. The sender's server must still have no hits.
+        let proxy = RemotePictures.Proxy([target + "/image": source + "/api/img/test"], server: URL(string: source)!)
+        host.rootView = MessageWebView(html: proxy.rewrite(html), allowRemote: true, proxy: proxy, inline: [],
+                                       download: { _ in Data() }, openLink: { _ in preconditionFailure("Unexpected link") },
+                                       height: .constant(400))
+        host.layoutSubtreeIfNeeded()
+        var displayed = false
+        for _ in 0..<100 {
+            if let page = findWebView(host),
+               (try? await page.callAsyncJavaScript("return document.images[0]?.naturalWidth", in: nil, contentWorld: .defaultClient)) as? Int == 1 {
+                displayed = true
+                break
+            }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        precondition(displayed, "The proxied picture did not load after opting in")
+        let (after, _) = try await URLSession.shared.data(from: URL(string: source + "/hits?afterLoad")!)
+        let afterHits = try JSONDecoder().decode([String: Int].self, from: after)
+        precondition(afterHits["count"] == 0, "Loading pictures bypassed the proxy")
         // Keep the hosting window alive through the checks.
         withExtendedLifetime(window) {}
     }

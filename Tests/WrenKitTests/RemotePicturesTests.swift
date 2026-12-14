@@ -8,6 +8,30 @@ final class RemotePicturesTests: XCTestCase {
     }
     private func rewrite(_ html: String, _ images: [String: String]) -> String { RemotePictures.rewrite(html, images: images) }
 
+    func testRemoteContentPrompt() {
+        for html in [
+            #"<img src="https://example.org/banner">"#,
+            #"<img src="&#104;ttps://example.org/banner">"#,
+            #"<source srcset="cid:small 1x, //example.org/large 2x">"#,
+            #"<td background='//example.org/hero'>"#,
+            #"<div style="background: url(&quot;https://example.org/bg&quot;)">"#,
+            #"<style>@import 'https://example.org/style';</style>"#,
+            #"<link rel="stylesheet" href="https://example.org/stylesheet">"#,
+            #"<video poster=https://example.org/preview>"#,
+            #"<svg><image xlink:href="https://example.org/picture"/></svg>"#,
+        ] {
+            XCTAssertTrue(RemotePictures.hasRemoteContent(html), html)
+        }
+        for html in [
+            #"<a href="https://example.org/">Visit</a>"#,
+            #"<img src="cid:logo"><img srcset="cid:one 1x, cid:two 2x">"#,
+            #"<img src="data:image/png;base64,AAAA">"#,
+            #"<img src="https://example.org/pixel" width="1" height="1">"#,
+        ] {
+            XCTAssertFalse(RemotePictures.hasRemoteContent(Trackers.strip(html).html), html)
+        }
+    }
+
     func testQuotingStyles() {
         let images = map("https://a.test/x.png")
         let p = images["https://a.test/x.png"]!
@@ -15,6 +39,38 @@ final class RemotePicturesTests: XCTestCase {
         XCTAssertEqual(rewrite("<img src='https://a.test/x.png'>", images), #"<img src="\#(p)">"#)
         XCTAssertEqual(rewrite("<img src=https://a.test/x.png>", images), #"<img src="\#(p)">"#)
         XCTAssertEqual(rewrite(#"<td BACKGROUND = "https://a.test/x.png">"#, images), #"<td BACKGROUND = "\#(p)">"#)
+    }
+
+    func testReaderFetchesOnlyThisMessagesProxyPictures() async throws {
+        let server = URL(string: "https://mail.test")!
+        let original = "https://sender.test/photo"
+        var images = map(original, "https://sender.test/pixel")
+        images["https://sender.test/a"] = "https://other.test/api/img/a"
+        images["https://sender.test/b"] = "https://mail.test/api/unrelated"
+        let proxy = RemotePictures.Proxy(images, server: server)
+        let clean = Trackers.strip(#"<img src="https://sender.test/photo"><img width="1" height="1" src="https://sender.test/pixel">"#)
+        let page = proxy.rewrite(clean.html)
+        XCTAssertEqual(clean.removed, 1)
+        XCTAssertFalse(page.contains("https://"))
+        XCTAssertEqual(proxy.rewrite(#"<img src="https://sender.test/a"><img src="https://sender.test/b">"#), #"<img src=""><img src="">"#)
+        let reference = try XCTUnwrap(Trackers.attribute("src", in: page).flatMap(URL.init(string:)))
+        XCTAssertEqual(reference.scheme, "wren-image")
+        let signed = try XCTUnwrap(images[original])
+        Mock.handler = { request in
+            XCTAssertEqual(request.url?.absoluteString, signed)
+            XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+            return Mock.Reply(status: 200, json: [:], raw: Data([1, 2]), headers: ["Content-Type": "image/png", "Cross-Origin-Resource-Policy": "same-origin"])
+        }
+        let (data, type) = try await proxy.picture(reference, using: Mock.session)
+        XCTAssertEqual(data, Data([1, 2]))
+        XCTAssertEqual(type, "image/png")
+        let other = RemotePictures.Proxy(nil, server: server)
+        do {
+            _ = try await other.picture(reference, using: Mock.session)
+            XCTFail("Another message could use this message's reference")
+        } catch let error as URLError {
+            XCTAssertEqual(error.code, .fileDoesNotExist)
+        }
     }
 
     func testEntitiesAreDecodedBeforeLookup() {
@@ -37,6 +93,9 @@ final class RemotePicturesTests: XCTestCase {
     }
 
     func testProtocolRelativeUsesHttps() {
+        let html = #"<img src="//a.test/x.png" srcset="cid:photo 1x, //a.test/b.png 2x"><style>p{background:url(//a.test/c)}</style>"#
+        XCTAssertEqual(RemotePictures.rewrite(html, images: nil),
+                       #"<img src="https://a.test/x.png" srcset="cid:photo 1x, https://a.test/b.png 2x"><style>p{background:url("https://a.test/c")}</style>"#)
         let images = map("https://a.test/x.png")
         XCTAssertEqual(rewrite(#"<img src=" //a.test/x.png ">"#, images), #"<img src="\#(images["https://a.test/x.png"]!)">"#)
         XCTAssertEqual(rewrite(#"<img src="//b.test/x.png">"#, images), #"<img src="">"#)

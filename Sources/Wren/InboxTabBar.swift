@@ -144,7 +144,7 @@ struct RowExtras: View {
                 .help(team)
         }
         if email.nudged == true { NudgeChip(sent: email.receivedAt) }
-        if let code = email.code, !code.isEmpty { CodeChip(code: code) }
+        if let code = email.oneTimeCode { CodeChip(code: code) }
         ParcelChip(threadId: email.threadId)
     }
 }

@@ -320,20 +320,42 @@ struct MessageView: View {
         }
     }
 
+    private var allowsRemote: Bool {
+        loadRemote || store.loadsRemoteContent(in: windowPlace, own: loadRemoteAlways)
+    }
+
+    private var loadRemoteButton: some View {
+        Button("Load All Remote Content") { loadRemote = true }
+            .help("Load remote content for this message only. The sender may learn you opened it.")
+    }
+
+    private var pictureProxy: RemotePictures.Proxy? {
+        guard store.account(in: windowPlace)?.has(Feature.images) == true,
+              let login = store.login((windowPlace ?? store.threadPlace)?.login) else { return nil }
+        return RemotePictures.Proxy(email.images, server: login.client.server)
+    }
+
     /// A message without PGP, its remote content hidden until asked for.
     @ViewBuilder
     private var plainMessage: some View {
-        let allowRemote = loadRemote || store.loadsRemoteContent(in: windowPlace, own: loadRemoteAlways)
-        let shown = shownHTML(allowRemote: allowRemote)
-        let content = shown.content
-        let pictureOrigin = shown.pictureOrigin
-        if let html = content?.html, !allowRemote, hasRemoteContent(html) {
-            HStack {
-                Label("Remote content is hidden to protect your privacy.", systemImage: "eye.slash")
-                Spacer()
-                Button("Load Remote Content") { loadRemote = true }
+        let allowRemote = allowsRemote
+        let content = email.html.map(Trackers.strip)
+        let proxy = allowRemote ? pictureProxy : nil
+        if let html = content?.html, !allowRemote, RemotePictures.hasRemoteContent(html) {
+            ViewThatFits(in: .horizontal) {
+                HStack {
+                    Label("Remote content is hidden.", systemImage: "eye.slash")
+                    Spacer()
+                    loadRemoteButton
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    Label("Remote content is hidden.", systemImage: "eye.slash")
+                    loadRemoteButton
+                }
             }
             .font(.callout)
+            .buttonStyle(.borderedProminent)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(10)
             .background(.quaternary.opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
         }
@@ -343,19 +365,8 @@ struct MessageView: View {
                 .foregroundStyle(.secondary)
                 .help("Wren removed pictures whose only job is to tell the sender when you open the message.")
         }
-        MessageBody(email: email, html: content?.html, allowRemote: allowRemote, imageOrigin: pictureOrigin)
+        MessageBody(email: email, html: content?.html, allowRemote: allowRemote, proxy: proxy)
         if !email.files.isEmpty { AttachmentList(files: email.files) }
-    }
-
-    /// The message's HTML as it's shown. Tracking pictures are taken out before anything else sees it; with Wren's
-    /// picture proxy, remote pictures then load through Wren, never straight from the sender (`pictureOrigin` is the
-    /// only place they may come from).
-    private func shownHTML(allowRemote: Bool) -> (content: (html: String, removed: Int)?, pictureOrigin: String?) {
-        guard let stripped = email.html.map(Trackers.strip) else { return (nil, nil) }
-        guard allowRemote, store.account(in: windowPlace)?.has(Feature.images) == true, let proxy = RemotePictures.prepare(email.images) else {
-            return (stripped, nil)
-        }
-        return ((RemotePictures.rewrite(stripped.html, images: proxy.images), stripped.removed), proxy.origin)
     }
 
     /// Who, when and to whom; click to fold or open the message.
@@ -427,6 +438,10 @@ struct MessageView: View {
                 .disabled(email.blobId == nil)
             Button("Add Sender to Contacts") { addSender() }
                 .disabled(!store.canAddSender(of: email, in: windowPlace))
+            // The banner can't recognize every way an HTML message refers to a remote resource.
+            if !allowsRemote, email.html != nil, PGPKind(email) == nil {
+                loadRemoteButton
+            }
             Divider()
             Button(email.isFlagged ? "Remove Star" : "Add Star") { Task { await store.toggleStar(of: email, in: windowPlace) } }
             Button("Mark Unread from Here") { Task { await store.markUnread(email, in: windowPlace) } }
@@ -464,7 +479,7 @@ struct MessageView: View {
     /// The safety banners, the private-link card, and what an action just did.
     @ViewBuilder
     private var safetyBlock: some View {
-        SafetyBanners(safety: store.safety(of: email, in: windowPlace), address: sender?.email ?? "", code: email.code)
+        SafetyBanners(safety: store.safety(of: email, in: windowPlace), address: sender?.email ?? "", code: email.oneTimeCode)
         if let link = email.privateLink, store.showsPrivateLink(email, in: windowPlace) {
             PrivateLinkCard(email: email, link: link, choice: $senderChoice)
         }
@@ -594,24 +609,19 @@ struct UnsubscribeRow: View {
     }
 }
 
-/// Whether an HTML body loads anything from the web (images, styles, fonts).
-func hasRemoteContent(_ html: String) -> Bool {
-    html.range(of: #"(?i)(\bsrc|\bsrcset|\bbackground|<link\b[^>]*\bhref)\s*=\s*["']?\s*(https?:)?//|url\(\s*["']?\s*(https?:)?//"#, options: .regularExpression) != nil
-}
-
 struct MessageBody: View {
     let email: Email
     /// The HTML to show, trackers taken out (nil for a plain-text message).
     let html: String?
     let allowRemote: Bool
-    /// The picture proxy's server, when remote pictures come through it.
-    var imageOrigin: String? = nil
+    var proxy: RemotePictures.Proxy? = nil
 
     var body: some View {
         if let html {
             // Worked out here, once for the message, rather than each time its page reports a new height.
-            let marked = Quotes.mark(html)
-            HTMLMessageBody(email: email, html: marked.html, folds: marked.folds, designed: DarkMail.looksDesigned(html), allowRemote: allowRemote, imageOrigin: imageOrigin)
+            let pictures = allowRemote ? (proxy?.rewrite(html) ?? RemotePictures.rewrite(html, images: nil)) : html
+            let marked = Quotes.mark(pictures)
+            HTMLMessageBody(email: email, html: marked.html, folds: marked.folds, designed: DarkMail.looksDesigned(html), allowRemote: allowRemote, proxy: proxy)
         } else {
             PlainMessageBody(email: email)
         }
@@ -643,7 +653,7 @@ private struct HTMLMessageBody: View {
     let folds: Bool
     let designed: Bool
     let allowRemote: Bool
-    let imageOrigin: String?
+    let proxy: RemotePictures.Proxy?
     @Environment(MailStore.self) private var store
     @Environment(\.conversationPlace) private var windowPlace
     @Environment(\.find) private var find
@@ -691,7 +701,7 @@ private struct HTMLMessageBody: View {
 
     private var page: some View {
         MessageWebView(
-            html: html, allowRemote: allowRemote, imageOrigin: imageOrigin, inline: email.attachments ?? [],
+            html: html, allowRemote: allowRemote, proxy: proxy, inline: email.attachments ?? [],
             download: { [store, windowPlace] in try await store.download($0, in: windowPlace) }, emailId: email.id, openLink: open, height: $height,
             zoom: textSize, find: find?.query ?? "", findCurrent: find?.current,
             onFound: { [find] count, y in

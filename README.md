@@ -127,9 +127,13 @@ mail apps have to be turned on in Wren (Admin → Settings & policies → Securi
   (plain `http` only works for `localhost`).
 - The mail kept for offline use is in `~/Library/Application Support/Wren/Cache`, one folder per
   account with a SQLite file (`Mail.sqlite`), and is deleted when you remove the account.
+- The Inbox and reader offer a code to copy only when the subject or message identifies the
+  number as a code. The Mac checks saved codes too, using the preview until you open the message.
 - HTML mail is shown with JavaScript off, no cookies or storage, and a Content-Security-Policy
-  that blocks everything from the web until you click **Load Remote Content** (or turn it on
-  in Settings → Viewing). Links open in your browser; hovering one shows where it really goes, and one
+  that blocks everything from the web by default. Choose **Load All Remote Content** in the banner
+  or the message’s **…** menu to load it for this message only. Settings → Viewing controls the default.
+  On servers with a picture proxy, only pictures signed by Wren can load from the web.
+  Links open in your browser. Hovering one shows where it really goes, and one
   whose text names another site (the classic phishing trick) asks before it opens.
 - Tracking pictures (tiny or hidden images, and known open trackers) are taken out of every
   message, even with remote content on, and the reader says how many. Links lose their tracking
